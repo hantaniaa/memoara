@@ -1144,24 +1144,44 @@
 
                 let favsList = '';
                 if (favs.length > 0) {
-                    favsList = favs.map(f => `
-                        <div class="editorial-border p-4 bg-memoara-card/20 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-4">
-                            <div class="flex items-start gap-4">
-                                <div class="w-16 h-16 bg-memoara-border flex-shrink-0">
-                                    ${f.cover_image && (f.cover_image.startsWith('images/') || f.cover_image.startsWith('http') || f.cover_image.startsWith('data:')) ? `<img src="${f.cover_image}" class="w-full h-full object-cover grayscale">` : `<div class="w-full h-full bg-memoara-border flex items-center justify-center text-[8px] opacity-30 uppercase font-bold text-center">Tanpa Gambar</div>`}
+                    favsList = `<div class="grid grid-cols-1 md:grid-cols-2 gap-6">` + favs.map(story => {
+                        let imgHTML = '';
+                        const hasValidCover = story.cover_image && (story.cover_image.startsWith('images/') || story.cover_image.startsWith('http://') || story.cover_image.startsWith('https://') || story.cover_image.startsWith('/images/'));
+                        if (hasValidCover) {
+                            imgHTML = `<img src="${story.cover_image}" class="story-image w-full h-full object-cover grayscale group-hover:grayscale-0" alt="${story.title}">`;
+                        } else if (story.slug && story.slug.includes('banda')) {
+                            imgHTML = `<img src="images/bandaneira.jpg" class="story-image w-full h-full object-cover grayscale group-hover:grayscale-0" alt="${story.title}">`;
+                        } else if (story.slug && story.slug.includes('banten')) {
+                            imgHTML = `<img src="images/banten.jpg" class="story-image w-full h-full object-cover grayscale group-hover:grayscale-0" alt="${story.title}">`;
+                        } else if (story.slug && story.slug.includes('sawahlunto')) {
+                            imgHTML = `<img src="images/sawahlunto.jpg" class="story-image w-full h-full object-cover grayscale group-hover:grayscale-0" alt="${story.title}">`;
+                        } else {
+                            imgHTML = `<div class="w-full h-full flex items-center justify-center text-xs opacity-30 select-none uppercase tracking-widest font-bold">Tanpa Gambar</div>`;
+                        }
+
+                        return `
+                            <div class="story-card editorial-border group cursor-pointer overflow-hidden flex flex-col relative" onclick="viewStory('${story.slug}')">
+                                <button onclick="event.stopPropagation(); toggleFavorite(${story.id}, true); setTimeout(renderRolePanel, 500);" class="absolute top-4 right-4 z-10 bg-memoara-bg/90 text-red-700 editorial-border px-3 py-1.5 text-[9px] font-bold uppercase tracking-widest hover:bg-red-700 hover:text-white transition-all backdrop-blur-sm">
+                                    Hapus
+                                </button>
+                                <div class="aspect-[4/3] overflow-hidden bg-memoara-card border-b border-memoara-border">
+                                    ${imgHTML}
                                 </div>
-                                <div>
-                                    <h4 class="font-serif text-xl mb-1">${f.title}</h4>
-                                    <p class="text-[10px] uppercase tracking-widest opacity-60">${f.era} | ${f.region}</p>
-                                    <p class="text-[10px] font-bold text-memoara-accent mt-1">Rp ${parseFloat(f.price).toLocaleString('id-ID')}</p>
+                                <div class="p-6 flex-1 flex flex-col bg-memoara-bg">
+                                    <div class="flex justify-between items-start mb-3">
+                                        <span class="text-[9px] tracking-widest uppercase font-bold text-memoara-accent">${story.era}</span>
+                                        <span class="text-[9px] tracking-widest uppercase opacity-50">${story.estimated_duration}</span>
+                                    </div>
+                                    <h3 class="font-serif text-2xl mb-3 group-hover:text-memoara-accent transition-colors leading-snug">${story.title}</h3>
+                                    <div class="mt-auto pt-4">
+                                        <span class="text-[9px] uppercase tracking-[0.3em] font-bold inline-flex items-center gap-2">
+                                            Telusuri Kisah <span class="text-sm">→</span>
+                                        </span>
+                                    </div>
                                 </div>
                             </div>
-                            <div class="flex gap-2">
-                                <button onclick="viewStory('${f.slug}')" class="editorial-border px-4 py-2 text-[10px] font-bold uppercase tracking-widest hover:bg-memoara-text hover:text-memoara-bg transition-all">Lihat Detail</button>
-                                <button onclick="toggleFavorite(${f.id}, true); setTimeout(renderRolePanel, 500);" class="editorial-border px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-red-700 border-red-700 hover:bg-red-700 hover:text-white transition-all">Hapus</button>
-                            </div>
-                        </div>
-                    `).join('');
+                        `;
+                    }).join('') + `</div>`;
                 } else {
                     favsList = `<div class="p-8 text-center italic opacity-60">Anda belum menyimpan cerita apapun ke favorit.</div>`;
                 }
@@ -1171,7 +1191,7 @@
                         <div class="flex justify-between items-center border-b border-memoara-border pb-4">
                             <h3 class="font-serif text-3xl italic">Koleksi Cerita Favorit</h3>
                         </div>
-                        <div class="space-y-4">
+                        <div>
                             ${favsList}
                         </div>
                     </div>
