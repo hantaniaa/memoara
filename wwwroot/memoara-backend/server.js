@@ -1,0 +1,547 @@
+const express = require('express');
+const path = require('path');
+const fetch = require('node-fetch');
+const db = require('./db/connection');
+require('dotenv').config();
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ limit: '10mb', extended: true }));
+
+// Serve frontend static files
+app.use(express.static(path.join(__dirname, '..', 'memoara-frontend')));
+
+// --- Auth APIs (/api/auth) ---
+
+// POST /api/auth/register - Register Guide or Tourist
+app.post('/api/auth/register', async (req, res) => {
+  const { name, email, password, role } = req.body;
+
+  if (!name || !email || !password || !role) {
+    return res.status(400).json({ message: 'Name, email, password, and role are required' });
+  }
+
+  if (!['guide', 'tourist'].includes(role)) {
+    return res.status(400).json({ message: 'Invalid role. Must be either "guide" or "tourist"' });
+  }
+
+  try {
+    // Check if email already exists
+    const [existing] = await db.execute('SELECT id FROM users WHERE email = ?', [email]);
+    if (existing.length > 0) {
+      return res.status(400).json({ message: 'Email is already registered' });
+    }
+
+    // Guides need approval, Tourists are auto-approved
+    const status = role === 'guide' ? 'pending' : 'approved';
+
+    await db.execute(
+      'INSERT INTO users (name, email, password, role, status) VALUES (?, ?, ?, ?, ?)',
+      [name, email, password, role, status]
+    );
+
+    res.status(201).json({
+      message: role === 'guide'
+        ? 'Registration successful! Please wait for Superadmin approval.'
+        : 'Registration successful! You can now log in.',
+      user: { name, email, role, status }
+    });
+
+  } catch (error) {
+    console.error('Registration error:', error.message);
+    res.status(500).json({ message: 'Registration failed' });
+  }
+});
+
+// POST /api/auth/login - Universal Login Endpoint
+app.post('/api/auth/login', async (req, res) => {
+  const { email, password } = req.body;
+
+  if (!email || !password) {
+    return res.status(400).json({ message: 'Email and password are required' });
+  }
+
+  try {
+    const [users] = await db.execute('SELECT * FROM users WHERE email = ?', [email]);
+    if (users.length === 0) {
+      return res.status(401).json({ message: 'Invalid email or password' });
+    }
+
+    const user = users[0];
+    if (user.password !== password) {
+      return res.status(401).json({ message: 'Invalid email or password' });
+    }
+
+    // Guides must be approved before logging in
+    if (user.role === 'guide' && user.status !== 'approved') {
+      return res.status(403).json({
+        message: user.status === 'pending'
+          ? 'Your guide account is pending Superadmin approval.'
+          : 'Your guide account registration has been rejected by the Superadmin.'
+      });
+    }
+
+    res.json({
+      message: 'Login successful!',
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        status: user.status
+      }
+    });
+
+  } catch (error) {
+    console.error('Login error:', error.message);
+    res.status(500).json({ message: 'Login failed' });
+  }
+});
+
+// --- Dynamic Stories APIs (/api/stories) ---
+
+// GET /api/stories - Fetch all stories with their timelines
+app.get('/api/stories', async (req, res) => {
+  try {
+    const [stories] = await db.execute('SELECT * FROM stories ORDER BY created_at DESC');
+
+    const enrichedStories = [];
+    for (const story of stories) {
+      const [timelines] = await db.execute(
+        'SELECT * FROM timelines WHERE story_id = ? ORDER BY session_number',
+        [story.id]
+      );
+      enrichedStories.push({
+        ...story,
+        timelines
+      });
+    }
+
+    res.json(enrichedStories);
+  } catch (error) {
+    console.error('Fetch stories error:', error.message);
+    res.status(500).json({ message: 'Failed to fetch stories' });
+  }
+});
+
+// GET /api/stories/:id - Fetch single story by ID or Slug with timeline and guide info
+app.get('/api/stories/:id', async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    let query = 'SELECT * FROM stories WHERE id = ?';
+    let param = id;
+
+    // Support slug routing if parameter is not a number
+    if (isNaN(id)) {
+      query = 'SELECT * FROM stories WHERE slug = ?';
+    }
+
+    const [stories] = await db.execute(query, [param]);
+    if (stories.length === 0) {
+      return res.status(404).json({ message: 'Story not found' });
+    }
+
+    const story = stories[0];
+    const [timelines] = await db.execute(
+      'SELECT * FROM timelines WHERE story_id = ? ORDER BY session_number',
+      [story.id]
+    );
+
+    const [guides] = await db.execute(
+      'SELECT id, name, email FROM users WHERE id = ?',
+      [story.guide_id]
+    );
+
+    res.json({
+      ...story,
+      guide: guides[0] || null,
+      timelines
+    });
+
+  } catch (error) {
+    console.error('Fetch single story error:', error.message);
+    res.status(500).json({ message: 'Failed to fetch story details' });
+  }
+});
+
+// GET /api/stories/search/:keyword - Search stories by title or synopsis
+app.get('/api/stories/search/:keyword', async (req, res) => {
+  const keyword = `%${req.params.keyword.toLowerCase()}%`;
+
+  try {
+    const [stories] = await db.execute(
+      'SELECT * FROM stories WHERE LOWER(title) LIKE ? OR LOWER(synopsis) LIKE ?',
+      [keyword, keyword]
+    );
+
+    const enrichedStories = [];
+    for (const story of stories) {
+      const [timelines] = await db.execute(
+        'SELECT * FROM timelines WHERE story_id = ? ORDER BY session_number',
+        [story.id]
+      );
+      enrichedStories.push({
+        ...story,
+        timelines
+      });
+    }
+
+    res.json(enrichedStories);
+  } catch (error) {
+    console.error('Search stories error:', error.message);
+    res.status(500).json({ message: 'Search failed' });
+  }
+});
+
+
+// POST /api/stories - Create new Story (Approved Guide only)
+app.post('/api/stories', async (req, res) => {
+  const { guide_id, title, slug, era, region, synopsis, estimated_duration, cover_image, price } = req.body;
+
+  if (!guide_id || !title || !slug || !era || !region || !synopsis || !estimated_duration) {
+    return res.status(400).json({ message: 'Missing required fields' });
+  }
+
+  try {
+    // Validate guide is approved
+    const [users] = await db.execute('SELECT role, status FROM users WHERE id = ?', [guide_id]);
+    if (users.length === 0 || users[0].role !== 'guide' || users[0].status !== 'approved') {
+      return res.status(403).json({ message: 'Access denied. Only approved Pemandu (Guides) can create stories.' });
+    }
+
+    // Check unique slug
+    const [existing] = await db.execute('SELECT id FROM stories WHERE slug = ?', [slug]);
+    if (existing.length > 0) {
+      return res.status(400).json({ message: 'A story with this slug already exists.' });
+    }
+
+    // If cover_image is a base64 string, write it to public images folder
+    let saved_cover_path = null;
+    if (cover_image && cover_image.startsWith('data:image/')) {
+      try {
+        const fs = require('fs');
+        const base64Data = cover_image.split(';base64,').pop();
+        const match = cover_image.match(/^data:image\/(\w+);base64,/);
+        const ext = match ? match[1] : 'jpg';
+        const filename = `upload_${Date.now()}_${Math.floor(Math.random() * 1000)}.${ext}`;
+        const uploadDir = path.join(__dirname, '..', 'memoara-frontend', 'images');
+        
+        if (!fs.existsSync(uploadDir)) {
+          fs.mkdirSync(uploadDir, { recursive: true });
+        }
+        
+        const uploadPath = path.join(uploadDir, filename);
+        fs.writeFileSync(uploadPath, base64Data, { encoding: 'base64' });
+        saved_cover_path = `images/${filename}`;
+        console.log('Successfully saved uploaded cover image:', saved_cover_path);
+      } catch (err) {
+        console.error('Error saving uploaded cover image:', err.message);
+        saved_cover_path = null;
+      }
+    }
+
+    const [result] = await db.execute(
+      `INSERT INTO stories (guide_id, title, slug, era, region, synopsis, estimated_duration, cover_image, price)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [guide_id, title, slug, era, region, synopsis, estimated_duration, saved_cover_path, price || 0.00]
+    );
+
+    res.status(201).json({
+      message: 'Story created successfully!',
+      story_id: result.insertId
+    });
+
+  } catch (error) {
+    console.error('Create story error:', error.message);
+    res.status(500).json({ message: 'Failed to create story' });
+  }
+});
+
+// POST /api/stories/:id/timeline - Define 3 Timeline sessions for a story
+app.post('/api/stories/:id/timeline', async (req, res) => {
+  const { id } = req.params;
+  const { timelines } = req.body;
+
+  if (!timelines || !Array.isArray(timelines) || timelines.length === 0) {
+    return res.status(400).json({ message: 'Timelines array is required' });
+  }
+
+  try {
+    const [stories] = await db.execute('SELECT id FROM stories WHERE id = ?', [id]);
+    if (stories.length === 0) {
+      return res.status(404).json({ message: 'Story not found' });
+    }
+
+    // Clear old timelines if any
+    await db.execute('DELETE FROM timelines WHERE story_id = ?', [id]);
+
+    for (const session of timelines) {
+      const { session_number, visit_time, destination_name, historical_year, activity_title, activity_description } = session;
+
+      await db.execute(
+        `INSERT INTO timelines (story_id, session_number, visit_time, destination_name, historical_year, activity_title, activity_description)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, session_number, visit_time, destination_name, historical_year || null, activity_title, activity_description]
+      );
+    }
+
+    res.status(201).json({ message: 'Story timelines created successfully!' });
+
+  } catch (error) {
+    console.error('Create timelines error:', error.message);
+    res.status(500).json({ message: 'Failed to create timelines' });
+  }
+});
+
+// --- Schedules APIs (/api/schedules) ---
+
+// GET /api/schedules/:story_id - Get available schedules for a story
+app.get('/api/schedules/:story_id', async (req, res) => {
+  const { story_id } = req.params;
+  try {
+    const [rows] = await db.execute(
+      'SELECT * FROM schedules WHERE story_id = ? ORDER BY available_date ASC',
+      [story_id]
+    );
+    res.json(rows);
+  } catch (error) {
+    console.error('Fetch schedules error:', error.message);
+    res.status(500).json({ message: 'Failed to fetch schedules' });
+  }
+});
+
+// POST /api/schedules - Create new schedule (Guide only, must be story owner)
+app.post('/api/schedules', async (req, res) => {
+  const { story_id, available_date, available_time, guide_id } = req.body;
+  if (!story_id || !available_date || !guide_id) {
+    return res.status(400).json({ message: 'Story ID, Guide ID, and available date are required' });
+  }
+  try {
+    // Enforce "Hak Paten" guide ownership check
+    const [stories] = await db.execute('SELECT guide_id FROM stories WHERE id = ?', [story_id]);
+    if (stories.length === 0) {
+      return res.status(404).json({ message: 'Story not found' });
+    }
+    if (stories[0].guide_id !== guide_id) {
+      return res.status(403).json({ message: 'Access denied. You can only set availability schedules for your own stories.' });
+    }
+
+    await db.execute(
+      'INSERT INTO schedules (story_id, available_date, available_time, status) VALUES (?, ?, ?, "available")',
+      [story_id, available_date, available_time || '09:00 - 17:00']
+    );
+    res.status(201).json({ message: 'Schedule created successfully!' });
+  } catch (error) {
+    console.error('Create schedule error:', error.message);
+    res.status(500).json({ message: 'Failed to create schedule' });
+  }
+});
+
+// --- Bookings APIs (/api/bookings) ---
+
+// POST /api/bookings - Create a booking (Tourist only)
+app.post('/api/bookings', async (req, res) => {
+  const { tourist_id, story_id, schedule_id, total_price } = req.body;
+  if (!tourist_id || !story_id || !schedule_id || !total_price) {
+    return res.status(400).json({ message: 'Missing required fields' });
+  }
+  try {
+    // Ensure schedule is available
+    const [schedules] = await db.execute('SELECT status FROM schedules WHERE id = ?', [schedule_id]);
+    if (schedules.length === 0 || schedules[0].status !== 'available') {
+      return res.status(400).json({ message: 'Selected schedule slot is no longer available' });
+    }
+
+    // Insert booking
+    const [result] = await db.execute(
+      `INSERT INTO bookings (tourist_id, story_id, schedule_id, total_price, status)
+       VALUES (?, ?, ?, ?, 'pending_payment')`,
+      [tourist_id, story_id, schedule_id, total_price]
+    );
+
+    // Mark schedule as booked
+    await db.execute('UPDATE schedules SET status = "booked" WHERE id = ?', [schedule_id]);
+
+    res.status(201).json({
+      message: 'Booking created successfully!',
+      booking_id: result.insertId
+    });
+  } catch (error) {
+    console.error('Create booking error:', error.message);
+    res.status(500).json({ message: 'Failed to create booking' });
+  }
+});
+
+// GET /api/bookings/tourist/:tourist_id - Get bookings for a tourist
+app.get('/api/bookings/tourist/:tourist_id', async (req, res) => {
+  const { tourist_id } = req.params;
+  try {
+    const [rows] = await db.execute(
+      `SELECT b.*, s.title as story_title, s.cover_image, sch.available_date, sch.available_time
+       FROM bookings b
+       JOIN stories s ON b.story_id = s.id
+       JOIN schedules sch ON b.schedule_id = sch.id
+       WHERE b.tourist_id = ?
+       ORDER BY b.created_at DESC`,
+      [tourist_id]
+    );
+    res.json(rows);
+  } catch (error) {
+    console.error('Fetch tourist bookings error:', error.message);
+    res.status(500).json({ message: 'Failed to fetch tourist bookings' });
+  }
+});
+
+// PATCH /api/bookings/:id/status - Update booking status
+app.patch('/api/bookings/:id/status', async (req, res) => {
+  const { id } = req.params;
+  const { status } = req.body;
+  if (!status) {
+    return res.status(400).json({ message: 'Status is required' });
+  }
+  try {
+    await db.execute('UPDATE bookings SET status = ? WHERE id = ?', [status, id]);
+    res.json({ message: 'Booking status updated successfully!' });
+  } catch (error) {
+    console.error('Update booking status error:', error.message);
+    res.status(500).json({ message: 'Failed to update booking status' });
+  }
+});
+
+// PATCH /api/bookings/:id/payment - Upload payment proof
+app.patch('/api/bookings/:id/payment', async (req, res) => {
+  const { id } = req.params;
+  const { payment_proof_base64 } = req.body;
+
+  if (!payment_proof_base64) {
+    return res.status(400).json({ message: 'Payment proof is required' });
+  }
+
+  try {
+    let saved_proof_path = null;
+    if (payment_proof_base64.startsWith('data:image/')) {
+      const fs = require('fs');
+      const base64Data = payment_proof_base64.split(';base64,').pop();
+      const match = payment_proof_base64.match(/^data:image\/(\w+);base64,/);
+      const ext = match ? match[1] : 'jpg';
+      const filename = `payment_${id}_${Date.now()}_${Math.floor(Math.random() * 1000)}.${ext}`;
+      const uploadDir = path.join(__dirname, '..', 'memoara-frontend', 'images');
+      
+      if (!fs.existsSync(uploadDir)) {
+        fs.mkdirSync(uploadDir, { recursive: true });
+      }
+      
+      const uploadPath = path.join(uploadDir, filename);
+      fs.writeFileSync(uploadPath, base64Data, { encoding: 'base64' });
+      saved_proof_path = `images/${filename}`;
+    } else {
+      return res.status(400).json({ message: 'Invalid image format' });
+    }
+
+    await db.execute('UPDATE bookings SET payment_proof = ?, status = "waiting_verification" WHERE id = ?', [saved_proof_path, id]);
+    res.json({ message: 'Payment proof uploaded successfully!' });
+  } catch (error) {
+    console.error('Upload payment proof error:', error.message);
+    res.status(500).json({ message: 'Failed to upload payment proof' });
+  }
+});
+
+// --- Superadmin APIs (/api/admin) ---
+
+// GET /api/admin/guides - List all guides
+app.get('/api/admin/guides', async (req, res) => {
+  try {
+    const [rows] = await db.execute('SELECT id, name, email, status, created_at FROM users WHERE role = "guide" ORDER BY created_at DESC');
+    res.json(rows);
+  } catch (error) {
+    console.error('Fetch admin guides error:', error.message);
+    res.status(500).json({ message: 'Failed to fetch guides' });
+  }
+});
+
+// GET /api/admin/tourists - List all tourists with booking count
+app.get('/api/admin/tourists', async (req, res) => {
+  try {
+    const [rows] = await db.execute(
+      `SELECT u.id, u.name, u.email, u.created_at, COUNT(b.id) AS booking_count
+       FROM users u
+       LEFT JOIN bookings b ON u.id = b.tourist_id
+       WHERE u.role = "tourist"
+       GROUP BY u.id, u.name, u.email, u.created_at
+       ORDER BY booking_count DESC`
+    );
+    res.json(rows);
+  } catch (error) {
+    console.error('Fetch admin tourists error:', error.message);
+    res.status(500).json({ message: 'Failed to fetch tourists list' });
+  }
+});
+
+// PATCH /api/admin/guides/:id/status - Approve or reject guide
+app.patch('/api/admin/guides/:id/status', async (req, res) => {
+  const { id } = req.params;
+  const { status } = req.body;
+  if (!status || !['approved', 'rejected', 'pending'].includes(status)) {
+    return res.status(400).json({ message: 'Valid status is required' });
+  }
+  try {
+    await db.execute('UPDATE users SET status = ? WHERE id = ?', [status, id]);
+    res.json({ message: `Guide status updated to ${status}!` });
+  } catch (error) {
+    console.error('Update admin guide status error:', error.message);
+    res.status(500).json({ message: 'Failed to update guide status' });
+  }
+});
+
+// GET /api/admin/bookings - List all bookings
+app.get('/api/admin/bookings', async (req, res) => {
+  try {
+    const [rows] = await db.execute(
+      `SELECT b.*, 
+              u.name as tourist_name, u.email as tourist_email, 
+              s.title as story_title, 
+              g.name as guide_name,
+              sch.available_date, sch.available_time
+       FROM bookings b
+       JOIN users u ON b.tourist_id = u.id
+       JOIN stories s ON b.story_id = s.id
+       JOIN users g ON s.guide_id = g.id
+       JOIN schedules sch ON b.schedule_id = sch.id
+       ORDER BY b.created_at DESC`
+    );
+    res.json(rows);
+  } catch (error) {
+    console.error('Fetch admin bookings error:', error.message);
+    res.status(500).json({ message: 'Failed to fetch admin bookings' });
+  }
+});
+
+// --- Wikipedia API Proxy ---
+app.get('/api/wiki/:query', async (req, res) => {
+  const query = req.params.query;
+  const url = `https://id.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`;
+
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Wiki API error');
+
+    const data = await response.json();
+    res.json({
+      extract: data.extract || null,
+      thumbnail: data.thumbnail || null
+    });
+  } catch (error) {
+    res.json({
+      extract: null,
+      thumbnail: null
+    });
+  }
+});
+
+// Start Server
+app.listen(PORT, () => {
+  console.log(`Server Memoara running on port ${PORT}`);
+});

@@ -1,0 +1,21 @@
+# Ignore local node_modules
+**/node_modules/
+**/node-modules/
+
+# Ignore local environment files and settings
+.env
+.env.local
+.git
+.gitignore
+.vscode/
+.idea/
+
+# Ignore debug logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm/
+
+# Ignore system files
+.DS_Store
+Thumbs.db
