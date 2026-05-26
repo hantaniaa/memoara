@@ -324,7 +324,7 @@ app.put('/api/stories/:id', async (req, res) => {
       try {
         const fs = require('fs');
         const base64Data = cover_image.split(';base64,').pop();
-        const match = cover_image.match(/^data:image\\/(\\w+);base64,/);
+        const match = cover_image.match(/^data:image\/(\w+);base64,/);
         const ext = match ? match[1] : 'jpg';
         const filename = `upload_${Date.now()}_${Math.floor(Math.random() * 1000)}.${ext}`;
         const uploadDir = path.join(__dirname, '..', 'memoara-frontend', 'images');
@@ -342,9 +342,9 @@ app.put('/api/stories/:id', async (req, res) => {
         console.error('Error saving uploaded cover image:', err.message);
       }
     } else if (cover_image === null || cover_image === '') {
-       // if we pass explicitly null or empty, it means we remove it
-       // but maybe it's better to keep old cover if not passed.
-       // The UI will pass cover_image only if changed.
+      // if we pass explicitly null or empty, it means we remove it
+      // but maybe it's better to keep old cover if not passed.
+      // The UI will pass cover_image only if changed.
     }
 
     queryParams.push(id);
@@ -366,9 +366,9 @@ app.put('/api/stories/:id', async (req, res) => {
 app.delete('/api/stories/:id', async (req, res) => {
   const { id } = req.params;
   const { guide_id } = req.body;
-  
+
   if (!guide_id) {
-     return res.status(400).json({ message: 'Guide ID is required' });
+    return res.status(400).json({ message: 'Guide ID is required' });
   }
 
   try {

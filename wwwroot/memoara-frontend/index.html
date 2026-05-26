@@ -846,9 +846,9 @@
         // --- BOOKING PROCESS (Tourist only) ---
         async function toggleFavorite(storyId, currentlyFavorited) {
             if (!state.user || state.user.role !== 'tourist') return;
-            
+
             showToast(currentlyFavorited ? 'Menghapus dari favorit...' : 'Menyimpan ke favorit...');
-            
+
             const url = '/api/favorites';
             const method = currentlyFavorited ? 'DELETE' : 'POST';
             const body = JSON.stringify({ tourist_id: state.user.id, story_id: storyId });
@@ -1568,7 +1568,7 @@
                 const t1 = es.timelines[0] || {};
                 const t2 = es.timelines[1] || {};
                 const t3 = es.timelines[2] || {};
-                
+
                 container.innerHTML = `
                     <div class="editorial-border p-8 bg-memoara-card/20 space-y-6 relative">
                         <button onclick="switchGuideTab('manageStories')" class="absolute top-4 right-4 text-xs font-bold uppercase tracking-widest hover:text-memoara-accent">✕ Batal</button>
@@ -1624,7 +1624,7 @@
                                     <div class="grid grid-cols-3 gap-3">
                                         <div class="col-span-1">
                                             <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Waktu (HH:MM)</label>
-                                            <input type="text" id="edit-session1-time" value="${t1.visit_time ? t1.visit_time.substring(0,5) : ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                            <input type="text" id="edit-session1-time" value="${t1.visit_time ? t1.visit_time.substring(0, 5) : ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
                                         </div>
                                         <div class="col-span-2">
                                             <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Nama Destinasi</label>
@@ -1653,7 +1653,7 @@
                                     <div class="grid grid-cols-3 gap-3">
                                         <div class="col-span-1">
                                             <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Waktu (HH:MM)</label>
-                                            <input type="text" id="edit-session2-time" value="${t2.visit_time ? t2.visit_time.substring(0,5) : ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                            <input type="text" id="edit-session2-time" value="${t2.visit_time ? t2.visit_time.substring(0, 5) : ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
                                         </div>
                                         <div class="col-span-2">
                                             <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Nama Destinasi</label>
@@ -1682,7 +1682,7 @@
                                     <div class="grid grid-cols-3 gap-3">
                                         <div class="col-span-1">
                                             <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Waktu (HH:MM)</label>
-                                            <input type="text" id="edit-session3-time" value="${t3.visit_time ? t3.visit_time.substring(0,5) : ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                            <input type="text" id="edit-session3-time" value="${t3.visit_time ? t3.visit_time.substring(0, 5) : ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
                                         </div>
                                         <div class="col-span-2">
                                             <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Nama Destinasi</label>
@@ -1727,10 +1727,10 @@
         async function deleteStory(id) {
             if (confirm('Apakah Anda yakin ingin menghapus cerita ini? Semua jadwal dan reservasi terkait akan terhapus.')) {
                 showToast('Menghapus cerita...');
-                const res = await fetchAPI(`/api/stories/${id}`, { 
-                    method: 'DELETE', 
-                    headers: { 'Content-Type': 'application/json' }, 
-                    body: JSON.stringify({ guide_id: state.user.id }) 
+                const res = await fetchAPI(`/api/stories/${id}`, {
+                    method: 'DELETE',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ guide_id: state.user.id })
                 });
                 if (res) {
                     showToast('Cerita berhasil dihapus.');
@@ -2077,10 +2077,10 @@
                 `;
             } else if (tab === 'wikipedia') {
                 body.innerHTML = `<div class="py-12 text-center italic opacity-50">Mencari di arsip digital Wikipedia & lokasi...</div>`;
-                
+
                 // Fetch Wikipedia info
                 const data = await fetchAPI(`/api/wiki/${state.currentDestination.destination_name}`);
-                
+
                 // Fetch OSM Nominatim location geosearch
                 let mapsHTML = '';
                 try {
