@@ -673,6 +673,15 @@
             // Load schedules for booking
             const schedules = await fetchAPI(`/api/schedules/${story.id}`);
 
+            // Check favorites if tourist
+            let isFavorited = false;
+            if (state.user && state.user.role === 'tourist') {
+                const favs = await fetchAPI(`/api/favorites/tourist/${state.user.id}`);
+                if (favs && favs.find(f => f.id === story.id)) {
+                    isFavorited = true;
+                }
+            }
+
             const content = document.getElementById('story-content');
 
             // Generate Booking widget HTML based on Role
@@ -735,6 +744,11 @@
                             <span>•</span>
                             <span>Estimasi: ${story.estimated_duration}</span>
                         </div>
+                        ${state.user && state.user.role === 'tourist' ? `
+                            <button onclick="toggleFavorite(${story.id}, ${isFavorited})" id="btn-favorite" class="mt-4 px-4 py-2 text-[10px] uppercase tracking-widest font-bold transition-all editorial-border ${isFavorited ? 'bg-memoara-text text-memoara-bg' : 'bg-transparent text-memoara-text hover:bg-memoara-card'}">
+                                ${isFavorited ? '★ Hapus Favorit' : '☆ Simpan ke Favorit'}
+                            </button>
+                        ` : ''}
                         ${story.guide ? `
                         <div class="inline-flex items-center gap-2 px-3 py-1.5 bg-memoara-card text-[9px] font-bold uppercase tracking-wider editorial-border mt-3">
                             <span class="text-memoara-accent">👤</span> PEMANDU WISATA: <span class="text-memoara-accent">${story.guide.name}</span> (${story.guide.email})
@@ -830,6 +844,30 @@
         }
 
         // --- BOOKING PROCESS (Tourist only) ---
+        async function toggleFavorite(storyId, currentlyFavorited) {
+            if (!state.user || state.user.role !== 'tourist') return;
+            
+            showToast(currentlyFavorited ? 'Menghapus dari favorit...' : 'Menyimpan ke favorit...');
+            
+            const url = '/api/favorites';
+            const method = currentlyFavorited ? 'DELETE' : 'POST';
+            const body = JSON.stringify({ tourist_id: state.user.id, story_id: storyId });
+
+            const res = await fetchAPI(url, {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+                body
+            });
+
+            if (res) {
+                showToast(currentlyFavorited ? 'Cerita dihapus dari favorit.' : 'Cerita berhasil disimpan ke favorit!');
+                // Re-render current story to update button state
+                if (state.currentStory && state.currentStory.id === storyId) {
+                    viewStory(state.currentStory.slug);
+                }
+            }
+        }
+
         async function bookTour(storyId, price) {
             const select = document.getElementById('booking-schedule-select');
             if (!select) return;
@@ -876,58 +914,40 @@
             // TOURIST PANEL
             if (state.user.role === 'tourist') {
                 title.innerText = "Dashboard Wisatawan";
-                subtitle.innerText = "Pantau booking dan jelajahi perjalanan sejarah Anda";
+                subtitle.innerText = "Pantau booking dan jelajahi koleksi cerita favorit Anda";
 
-                area.innerHTML = `<div class="italic opacity-50 text-center">Memuat riwayat pemesanan Anda...</div>`;
-
-                const bookings = await fetchAPI(`/api/bookings/tourist/${state.user.id}`);
-                if (!bookings) return;
-
-                const statusLabels = {
-                    pending_payment: '<span class="text-amber-800 bg-amber-100 px-3 py-1 text-[10px] font-bold rounded-sm uppercase tracking-wider">Belum Bayar</span>',
-                    waiting_verification: '<span class="text-blue-800 bg-blue-100 px-3 py-1 text-[10px] font-bold rounded-sm uppercase tracking-wider">Menunggu Verifikasi</span>',
-                    approved: '<span class="text-green-800 bg-green-100 px-3 py-1 text-[10px] font-bold rounded-sm uppercase tracking-wider">Disetujui</span>',
-                    rejected: '<span class="text-red-800 bg-red-100 px-3 py-1 text-[10px] font-bold rounded-sm uppercase tracking-wider">Ditolak</span>'
-                };
-
-                let bookingsList = '';
-                if (bookings.length > 0) {
-                    bookingsList = bookings.map(b => `
-                        <div class="editorial-border p-6 bg-memoara-card/20 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-                            <div>
-                                <h4 class="font-serif text-2xl mb-1">${b.story_title}</h4>
-                                <p class="text-xs opacity-60">Jadwal: ${b.available_date} (${b.available_time})</p>
-                                <p class="text-sm font-bold text-memoara-accent mt-2">Total Harga: Rp ${parseFloat(b.total_price).toLocaleString('id-ID')}</p>
-                            </div>
-                            <div class="flex items-center gap-4">
-                                <button onclick="openPlannerTrip(${b.story_id}, '${b.available_date}', '${b.available_time}', '${b.status}')" class="editorial-border px-4 py-2 text-[10px] font-bold uppercase tracking-widest hover:bg-memoara-text hover:text-memoara-bg transition-all">
-                                    Lihat Planner
-                                </button>
-                                ${statusLabels[b.status]}
-                                ${b.status === 'pending_payment' ? `
-                                    <div class="flex flex-col gap-2 mt-2">
-                                        <label class="text-[9px] uppercase tracking-widest font-bold opacity-70">Unggah Bukti Transfer</label>
-                                        <input type="file" id="payment-proof-${b.id}" accept="image/*" class="text-xs max-w-[200px]" />
-                                        <button onclick="uploadPaymentProof(${b.id})" class="bg-memoara-text text-memoara-bg px-4 py-2 text-[10px] font-bold uppercase tracking-widest hover:bg-memoara-accent transition-all w-fit mt-1">
-                                            Kirim Bukti
-                                        </button>
-                                    </div>
-                                ` : ''}
-                            </div>
-                        </div>
-                    `).join('');
-                } else {
-                    bookingsList = `<div class="p-8 text-center italic opacity-60">Anda belum melakukan pemesanan wisata.</div>`;
+                if (!state.touristSubTab) {
+                    state.touristSubTab = 'history';
                 }
 
                 area.innerHTML = `
-                    <div class="space-y-6">
-                        <h3 class="font-serif text-3xl italic">Riwayat Pemesanan Wisata</h3>
-                        <div class="space-y-4">
-                            ${bookingsList}
+                    <div class="grid grid-cols-1 lg:grid-cols-4 gap-8">
+                        <!-- Left Sidebar Menu -->
+                        <div class="lg:col-span-1 flex flex-col gap-2">
+                            <div class="editorial-border p-4 bg-memoara-card/25">
+                                <span class="text-[9px] uppercase tracking-widest font-bold opacity-60">Navigasi Wisatawan</span>
+                            </div>
+                            <button onclick="switchTouristTab('history')" id="tourist-tab-history" 
+                                class="w-full text-left p-4 text-xs font-bold uppercase tracking-widest transition-all ${state.touristSubTab === 'history' ? 'bg-memoara-text text-memoara-bg' : 'editorial-border bg-memoara-card/10 hover:bg-memoara-card/30'}">
+                                📅 Riwayat Pemesanan
+                            </button>
+                            <button onclick="switchTouristTab('favorites')" id="tourist-tab-favorites" 
+                                class="w-full text-left p-4 text-xs font-bold uppercase tracking-widest transition-all ${state.touristSubTab === 'favorites' ? 'bg-memoara-text text-memoara-bg' : 'editorial-border bg-memoara-card/10 hover:bg-memoara-card/30'}">
+                                ⭐ Koleksi Favorit
+                            </button>
+                        </div>
+
+                        <!-- Right Content Area -->
+                        <div class="lg:col-span-3">
+                            <div id="tourist-sub-content">
+                                <div class="italic opacity-50 text-center py-8">Memuat data...</div>
+                            </div>
                         </div>
                     </div>
                 `;
+
+                loadTouristSubContent();
+                return;
             }
 
             // GUIDE PANEL
@@ -955,6 +975,10 @@
                             <button onclick="switchGuideTab('manageSchedules')" id="guide-tab-manageSchedules" 
                                 class="w-full text-left p-4 text-xs font-bold uppercase tracking-widest transition-all ${state.guideSubTab === 'manageSchedules' ? 'bg-memoara-text text-memoara-bg' : 'editorial-border bg-memoara-card/10 hover:bg-memoara-card/30'}">
                                 📅 Atur Jadwal
+                            </button>
+                            <button onclick="switchGuideTab('manageStories')" id="guide-tab-manageStories" 
+                                class="w-full text-left p-4 text-xs font-bold uppercase tracking-widest transition-all ${state.guideSubTab === 'manageStories' ? 'bg-memoara-text text-memoara-bg' : 'editorial-border bg-memoara-card/10 hover:bg-memoara-card/30'}">
+                                📚 Kelola Cerita
                             </button>
                         </div>
 
@@ -1040,6 +1064,118 @@
             if (res) {
                 showToast('Bukti pembayaran berhasil diunggah! Status Anda kini "Menunggu Verifikasi" dari Superadmin.');
                 renderRolePanel();
+            }
+        }
+
+        // --- TOURIST ACTION HANDLERS ---
+        function switchTouristTab(tab) {
+            state.touristSubTab = tab;
+            renderRolePanel();
+        }
+
+        async function loadTouristSubContent() {
+            const container = document.getElementById('tourist-sub-content');
+            if (!container) return;
+
+            if (state.touristSubTab === 'history') {
+                container.innerHTML = `<div class="italic opacity-50 text-center py-8">Memuat riwayat pemesanan Anda...</div>`;
+
+                const bookings = await fetchAPI(`/api/bookings/tourist/${state.user.id}`);
+                if (!bookings) {
+                    container.innerHTML = `<div class="text-red-500 text-center py-8">Gagal memuat data.</div>`;
+                    return;
+                }
+
+                const statusLabels = {
+                    pending_payment: '<span class="text-amber-800 bg-amber-100 px-3 py-1 text-[10px] font-bold rounded-sm uppercase tracking-wider">Belum Bayar</span>',
+                    waiting_verification: '<span class="text-blue-800 bg-blue-100 px-3 py-1 text-[10px] font-bold rounded-sm uppercase tracking-wider">Menunggu Verifikasi</span>',
+                    approved: '<span class="text-green-800 bg-green-100 px-3 py-1 text-[10px] font-bold rounded-sm uppercase tracking-wider">Disetujui</span>',
+                    rejected: '<span class="text-red-800 bg-red-100 px-3 py-1 text-[10px] font-bold rounded-sm uppercase tracking-wider">Ditolak</span>'
+                };
+
+                let bookingsList = '';
+                if (bookings.length > 0) {
+                    bookingsList = bookings.map(b => `
+                        <div class="editorial-border p-6 bg-memoara-card/20 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-4">
+                            <div>
+                                <h4 class="font-serif text-2xl mb-1">${b.story_title}</h4>
+                                <p class="text-xs opacity-60">Jadwal: ${b.available_date} (${b.available_time})</p>
+                                <p class="text-sm font-bold text-memoara-accent mt-2">Total Harga: Rp ${parseFloat(b.total_price).toLocaleString('id-ID')}</p>
+                            </div>
+                            <div class="flex items-center gap-4">
+                                <button onclick="openPlannerTrip(${b.story_id}, '${b.available_date}', '${b.available_time}', '${b.status}')" class="editorial-border px-4 py-2 text-[10px] font-bold uppercase tracking-widest hover:bg-memoara-text hover:text-memoara-bg transition-all">
+                                    Lihat Planner
+                                </button>
+                                ${statusLabels[b.status]}
+                                ${b.status === 'pending_payment' ? `
+                                    <div class="flex flex-col gap-2 mt-2">
+                                        <label class="text-[9px] uppercase tracking-widest font-bold opacity-70">Unggah Bukti Transfer</label>
+                                        <input type="file" id="payment-proof-${b.id}" accept="image/*" class="text-xs max-w-[200px]" />
+                                        <button onclick="uploadPaymentProof(${b.id})" class="bg-memoara-text text-memoara-bg px-4 py-2 text-[10px] font-bold uppercase tracking-widest hover:bg-memoara-accent transition-all w-fit mt-1">
+                                            Kirim Bukti
+                                        </button>
+                                    </div>
+                                ` : ''}
+                            </div>
+                        </div>
+                    `).join('');
+                } else {
+                    bookingsList = `<div class="p-8 text-center italic opacity-60">Anda belum melakukan pemesanan wisata.</div>`;
+                }
+
+                container.innerHTML = `
+                    <div class="space-y-6">
+                        <div class="flex justify-between items-center border-b border-memoara-border pb-4">
+                            <h3 class="font-serif text-3xl italic">Riwayat Pemesanan Wisata</h3>
+                        </div>
+                        <div class="space-y-4">
+                            ${bookingsList}
+                        </div>
+                    </div>
+                `;
+            } else if (state.touristSubTab === 'favorites') {
+                container.innerHTML = `<div class="italic opacity-50 text-center py-8">Memuat koleksi favorit Anda...</div>`;
+
+                const favs = await fetchAPI(`/api/favorites/tourist/${state.user.id}`);
+                if (!favs) {
+                    container.innerHTML = `<div class="text-red-500 text-center py-8">Gagal memuat data.</div>`;
+                    return;
+                }
+
+                let favsList = '';
+                if (favs.length > 0) {
+                    favsList = favs.map(f => `
+                        <div class="editorial-border p-4 bg-memoara-card/20 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-4">
+                            <div class="flex items-start gap-4">
+                                <div class="w-16 h-16 bg-memoara-border flex-shrink-0">
+                                    ${f.cover_image && (f.cover_image.startsWith('images/') || f.cover_image.startsWith('http') || f.cover_image.startsWith('data:')) ? `<img src="${f.cover_image}" class="w-full h-full object-cover grayscale">` : `<div class="w-full h-full bg-memoara-border flex items-center justify-center text-[8px] opacity-30 uppercase font-bold text-center">Tanpa Gambar</div>`}
+                                </div>
+                                <div>
+                                    <h4 class="font-serif text-xl mb-1">${f.title}</h4>
+                                    <p class="text-[10px] uppercase tracking-widest opacity-60">${f.era} | ${f.region}</p>
+                                    <p class="text-[10px] font-bold text-memoara-accent mt-1">Rp ${parseFloat(f.price).toLocaleString('id-ID')}</p>
+                                </div>
+                            </div>
+                            <div class="flex gap-2">
+                                <button onclick="viewStory('${f.slug}')" class="editorial-border px-4 py-2 text-[10px] font-bold uppercase tracking-widest hover:bg-memoara-text hover:text-memoara-bg transition-all">Lihat Detail</button>
+                                <button onclick="toggleFavorite(${f.id}, true); setTimeout(renderRolePanel, 500);" class="editorial-border px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-red-700 border-red-700 hover:bg-red-700 hover:text-white transition-all">Hapus</button>
+                            </div>
+                        </div>
+                    `).join('');
+                } else {
+                    favsList = `<div class="p-8 text-center italic opacity-60">Anda belum menyimpan cerita apapun ke favorit.</div>`;
+                }
+
+                container.innerHTML = `
+                    <div class="space-y-6">
+                        <div class="flex justify-between items-center border-b border-memoara-border pb-4">
+                            <h3 class="font-serif text-3xl italic">Koleksi Cerita Favorit</h3>
+                        </div>
+                        <div class="space-y-4">
+                            ${favsList}
+                        </div>
+                    </div>
+                `;
             }
         }
 
@@ -1399,6 +1535,293 @@
                 `;
 
                 loadGuideSchedulesList();
+            } else if (state.guideSubTab === 'manageStories') {
+                container.innerHTML = `
+                    <div class="space-y-6">
+                        <div class="flex justify-between items-center border-b border-memoara-border pb-4">
+                            <h3 class="font-serif text-3xl italic">Kelola Cerita Paten</h3>
+                            <button onclick="switchGuideTab('createStory')" class="bg-memoara-text text-memoara-bg px-4 py-2 text-[10px] font-bold uppercase tracking-widest hover:bg-memoara-accent transition-all">+ Buat Cerita Baru</button>
+                        </div>
+                        <div class="space-y-4">
+                            ${myStories.length > 0 ? myStories.map(s => `
+                                <div class="editorial-border p-4 bg-memoara-card/20 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                                    <div class="flex items-start gap-4">
+                                        <div class="w-16 h-16 bg-memoara-border flex-shrink-0">
+                                            ${s.cover_image && (s.cover_image.startsWith('images/') || s.cover_image.startsWith('http') || s.cover_image.startsWith('data:')) ? `<img src="${s.cover_image}" class="w-full h-full object-cover grayscale">` : `<div class="w-full h-full bg-memoara-border flex items-center justify-center text-[8px] opacity-30 uppercase font-bold text-center">Tanpa Gambar</div>`}
+                                        </div>
+                                        <div>
+                                            <h4 class="font-serif text-xl mb-1">${s.title}</h4>
+                                            <p class="text-[10px] uppercase tracking-widest opacity-60">${s.era} | ${s.region}</p>
+                                        </div>
+                                    </div>
+                                    <div class="flex gap-2">
+                                        <button onclick="editStoryInit(${s.id})" class="editorial-border px-4 py-2 text-[10px] font-bold uppercase tracking-widest hover:bg-memoara-text hover:text-memoara-bg transition-all">Edit</button>
+                                        <button onclick="deleteStory(${s.id})" class="editorial-border px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-red-700 border-red-700 hover:bg-red-700 hover:text-white transition-all">Hapus</button>
+                                    </div>
+                                </div>
+                            `).join('') : '<div class="italic opacity-60 text-center py-8">Anda belum memiliki cerita paten.</div>'}
+                        </div>
+                    </div>
+                `;
+            } else if (state.guideSubTab === 'editStory' && state.editingStory) {
+                const es = state.editingStory;
+                const t1 = es.timelines[0] || {};
+                const t2 = es.timelines[1] || {};
+                const t3 = es.timelines[2] || {};
+                
+                container.innerHTML = `
+                    <div class="editorial-border p-8 bg-memoara-card/20 space-y-6 relative">
+                        <button onclick="switchGuideTab('manageStories')" class="absolute top-4 right-4 text-xs font-bold uppercase tracking-widest hover:text-memoara-accent">✕ Batal</button>
+                        <h3 class="font-serif text-3xl italic">Edit Cerita Paten</h3>
+                        <p class="text-[10px] uppercase tracking-widest opacity-60">Perbarui informasi cerita dan sesi perjalanan Anda</p>
+                        
+                        <form onsubmit="handleEditStory(event, ${es.id})" class="space-y-6">
+                            <!-- Story Info -->
+                            <div class="space-y-4">
+                                <h4 class="text-xs uppercase tracking-widest font-bold text-memoara-accent border-b border-memoara-border pb-2">1. Informasi Utama Cerita</h4>
+                                <div>
+                                    <label class="text-[10px] uppercase tracking-widest font-bold opacity-50 block mb-1">Judul Cerita Wisata</label>
+                                    <input type="text" id="edit-story-title" value="${es.title}" required class="w-full bg-transparent editorial-border p-3 text-sm focus:outline-none focus:border-memoara-accent">
+                                </div>
+                                <div class="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label class="text-[10px] uppercase tracking-widest font-bold opacity-50 block mb-1">Era Sejarah</label>
+                                        <input type="text" id="edit-story-era" value="${es.era}" required class="w-full bg-transparent editorial-border p-3 text-sm focus:outline-none focus:border-memoara-accent">
+                                    </div>
+                                    <div>
+                                        <label class="text-[10px] uppercase tracking-widest font-bold opacity-50 block mb-1">Wilayah / Provinsi</label>
+                                        <input type="text" id="edit-story-region" value="${es.region}" required class="w-full bg-transparent editorial-border p-3 text-sm focus:outline-none focus:border-memoara-accent">
+                                    </div>
+                                </div>
+                                <div class="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label class="text-[10px] uppercase tracking-widest font-bold opacity-50 block mb-1">Estimasi Durasi</label>
+                                        <input type="text" id="edit-story-duration" value="${es.estimated_duration}" required class="w-full bg-transparent editorial-border p-3 text-sm focus:outline-none focus:border-memoara-accent">
+                                    </div>
+                                    <div>
+                                        <label class="text-[10px] uppercase tracking-widest font-bold opacity-50 block mb-1">Harga Tiket Booking (Rp)</label>
+                                        <input type="number" id="edit-story-price" value="${es.price}" required class="w-full bg-transparent editorial-border p-3 text-sm focus:outline-none focus:border-memoara-accent">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="text-[10px] uppercase tracking-widest font-bold block mb-1">Perbarui Gambar Cover Cerita</label>
+                                    <input type="file" id="edit-story-cover-file" accept="image/*" class="w-full bg-transparent editorial-border p-3 text-sm focus:outline-none focus:border-memoara-accent">
+                                    <p class="text-[9px] opacity-50 mt-1">Biarkan kosong jika tidak ingin mengubah gambar.</p>
+                                </div>
+                                <div>
+                                    <label class="text-[10px] uppercase tracking-widest font-bold opacity-50 block mb-1">Sinopsis Narasi Sejarah</label>
+                                    <textarea id="edit-story-synopsis" required class="w-full bg-transparent editorial-border p-3 text-sm focus:outline-none focus:border-memoara-accent min-h-[100px]">${es.synopsis}</textarea>
+                                </div>
+                            </div>
+
+                            <!-- Timeline Sessions -->
+                            <div class="space-y-6 pt-4 border-t border-memoara-border">
+                                <h4 class="text-xs uppercase tracking-widest font-bold text-memoara-accent border-b border-memoara-border pb-2">2. Sesi Timeline Perjalanan</h4>
+                                
+                                <!-- Session 1 -->
+                                <div class="editorial-border p-4 bg-memoara-bg/50 space-y-3">
+                                    <span class="text-[9px] uppercase tracking-widest font-bold text-memoara-accent">Sesi 1</span>
+                                    <div class="grid grid-cols-3 gap-3">
+                                        <div class="col-span-1">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Waktu (HH:MM)</label>
+                                            <input type="text" id="edit-session1-time" value="${t1.visit_time ? t1.visit_time.substring(0,5) : ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                        <div class="col-span-2">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Nama Destinasi</label>
+                                            <input type="text" id="edit-session1-dest" value="${t1.destination_name || ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                    </div>
+                                    <div class="grid grid-cols-3 gap-3">
+                                        <div class="col-span-1">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Tahun Sejarah</label>
+                                            <input type="text" id="edit-session1-year" value="${t1.historical_year || ''}" class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                        <div class="col-span-2">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Judul Aktivitas</label>
+                                            <input type="text" id="edit-session1-title" value="${t1.activity_title || ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Deskripsi Narasi Aktivitas</label>
+                                        <textarea id="edit-session1-desc" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent min-h-[60px]">${t1.activity_description || ''}</textarea>
+                                    </div>
+                                </div>
+
+                                <!-- Session 2 -->
+                                <div class="editorial-border p-4 bg-memoara-bg/50 space-y-3">
+                                    <span class="text-[9px] uppercase tracking-widest font-bold text-memoara-accent">Sesi 2</span>
+                                    <div class="grid grid-cols-3 gap-3">
+                                        <div class="col-span-1">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Waktu (HH:MM)</label>
+                                            <input type="text" id="edit-session2-time" value="${t2.visit_time ? t2.visit_time.substring(0,5) : ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                        <div class="col-span-2">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Nama Destinasi</label>
+                                            <input type="text" id="edit-session2-dest" value="${t2.destination_name || ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                    </div>
+                                    <div class="grid grid-cols-3 gap-3">
+                                        <div class="col-span-1">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Tahun Sejarah</label>
+                                            <input type="text" id="edit-session2-year" value="${t2.historical_year || ''}" class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                        <div class="col-span-2">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Judul Aktivitas</label>
+                                            <input type="text" id="edit-session2-title" value="${t2.activity_title || ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Deskripsi Narasi Aktivitas</label>
+                                        <textarea id="edit-session2-desc" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent min-h-[60px]">${t2.activity_description || ''}</textarea>
+                                    </div>
+                                </div>
+
+                                <!-- Session 3 -->
+                                <div class="editorial-border p-4 bg-memoara-bg/50 space-y-3">
+                                    <span class="text-[9px] uppercase tracking-widest font-bold text-memoara-accent">Sesi 3</span>
+                                    <div class="grid grid-cols-3 gap-3">
+                                        <div class="col-span-1">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Waktu (HH:MM)</label>
+                                            <input type="text" id="edit-session3-time" value="${t3.visit_time ? t3.visit_time.substring(0,5) : ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                        <div class="col-span-2">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Nama Destinasi</label>
+                                            <input type="text" id="edit-session3-dest" value="${t3.destination_name || ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                    </div>
+                                    <div class="grid grid-cols-3 gap-3">
+                                        <div class="col-span-1">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Tahun Sejarah</label>
+                                            <input type="text" id="edit-session3-year" value="${t3.historical_year || ''}" class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                        <div class="col-span-2">
+                                            <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Judul Aktivitas</label>
+                                            <input type="text" id="edit-session3-title" value="${t3.activity_title || ''}" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent">
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="text-[8px] uppercase tracking-widest font-bold opacity-50 block mb-1">Deskripsi Narasi Aktivitas</label>
+                                        <textarea id="edit-session3-desc" required class="w-full bg-transparent editorial-border p-2 text-xs focus:outline-none focus:border-memoara-accent min-h-[60px]">${t3.activity_description || ''}</textarea>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <button type="submit" class="w-full bg-memoara-text text-memoara-bg py-4 text-xs uppercase tracking-widest font-bold hover:bg-memoara-accent transition-colors">
+                                Simpan Perubahan Cerita
+                            </button>
+                        </form>
+                    </div>
+                `;
+            }
+        }
+
+        async function editStoryInit(id) {
+            showToast('Memuat data cerita...');
+            const story = await fetchAPI(`/api/stories/${id}`);
+            if (story) {
+                state.editingStory = story;
+                switchGuideTab('editStory');
+            }
+        }
+
+        async function deleteStory(id) {
+            if (confirm('Apakah Anda yakin ingin menghapus cerita ini? Semua jadwal dan reservasi terkait akan terhapus.')) {
+                showToast('Menghapus cerita...');
+                const res = await fetchAPI(`/api/stories/${id}`, { 
+                    method: 'DELETE', 
+                    headers: { 'Content-Type': 'application/json' }, 
+                    body: JSON.stringify({ guide_id: state.user.id }) 
+                });
+                if (res) {
+                    showToast('Cerita berhasil dihapus.');
+                    const stories = await fetchAPI('/api/stories');
+                    if (stories) state.stories = stories;
+                    renderRolePanel();
+                }
+            }
+        }
+
+        async function handleEditStory(e, id) {
+            e.preventDefault();
+
+            const title = document.getElementById('edit-story-title').value;
+            const era = document.getElementById('edit-story-era').value;
+            const region = document.getElementById('edit-story-region').value;
+            const duration = document.getElementById('edit-story-duration').value;
+            const price = document.getElementById('edit-story-price').value;
+            const synopsis = document.getElementById('edit-story-synopsis').value;
+
+            // Read uploaded cover file as base64 if present
+            const fileInput = document.getElementById('edit-story-cover-file');
+            let coverBase64 = null; // null means keep existing cover in backend logic if not updated
+            if (fileInput && fileInput.files.length > 0) {
+                coverBase64 = await new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.onloadend = () => resolve(reader.result);
+                    reader.readAsDataURL(fileInput.files[0]);
+                });
+            }
+
+            showToast('Menyimpan pembaruan cerita...');
+
+            const storyRes = await fetchAPI(`/api/stories/${id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    guide_id: state.user.id,
+                    title,
+                    era,
+                    region,
+                    synopsis,
+                    estimated_duration: duration,
+                    cover_image: coverBase64,
+                    price: parseFloat(price)
+                })
+            });
+
+            if (!storyRes) return;
+
+            const timelines = [
+                {
+                    session_number: 1,
+                    visit_time: document.getElementById('edit-session1-time').value.length === 5 ? document.getElementById('edit-session1-time').value + ':00' : document.getElementById('edit-session1-time').value,
+                    destination_name: document.getElementById('edit-session1-dest').value,
+                    historical_year: document.getElementById('edit-session1-year').value || null,
+                    activity_title: document.getElementById('edit-session1-title').value,
+                    activity_description: document.getElementById('edit-session1-desc').value
+                },
+                {
+                    session_number: 2,
+                    visit_time: document.getElementById('edit-session2-time').value.length === 5 ? document.getElementById('edit-session2-time').value + ':00' : document.getElementById('edit-session2-time').value,
+                    destination_name: document.getElementById('edit-session2-dest').value,
+                    historical_year: document.getElementById('edit-session2-year').value || null,
+                    activity_title: document.getElementById('edit-session2-title').value,
+                    activity_description: document.getElementById('edit-session2-desc').value
+                },
+                {
+                    session_number: 3,
+                    visit_time: document.getElementById('edit-session3-time').value.length === 5 ? document.getElementById('edit-session3-time').value + ':00' : document.getElementById('edit-session3-time').value,
+                    destination_name: document.getElementById('edit-session3-dest').value,
+                    historical_year: document.getElementById('edit-session3-year').value || null,
+                    activity_title: document.getElementById('edit-session3-title').value,
+                    activity_description: document.getElementById('edit-session3-desc').value
+                }
+            ];
+
+            showToast('Menyimpan timeline perjalanan...');
+
+            const timelineRes = await fetchAPI(`/api/stories/${id}/timeline`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ timelines })
+            });
+
+            if (timelineRes) {
+                showToast('Cerita & timeline berhasil diperbarui!');
+                state.editingStory = null;
+                const stories = await fetchAPI('/api/stories');
+                if (stories) state.stories = stories;
+                switchGuideTab('manageStories');
             }
         }
 

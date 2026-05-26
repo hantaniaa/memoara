@@ -77,6 +77,17 @@ CREATE TABLE IF NOT EXISTS bookings (
   FOREIGN KEY (schedule_id) REFERENCES schedules(id) ON DELETE CASCADE
 );
 
+-- Favorites Table (Tourist Wishlist)
+CREATE TABLE IF NOT EXISTS favorites (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  tourist_id INT NOT NULL,
+  story_id INT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(tourist_id, story_id),
+  FOREIGN KEY (tourist_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
 -- =========================================================================
 -- 2. INITIAL DATABASE SEED DATA (To ensure database is populated immediately)
 -- =========================================================================

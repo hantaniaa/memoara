@@ -228,11 +228,11 @@ app.post('/api/stories', async (req, res) => {
         const ext = match ? match[1] : 'jpg';
         const filename = `upload_${Date.now()}_${Math.floor(Math.random() * 1000)}.${ext}`;
         const uploadDir = path.join(__dirname, '..', 'memoara-frontend', 'images');
-        
+
         if (!fs.existsSync(uploadDir)) {
           fs.mkdirSync(uploadDir, { recursive: true });
         }
-        
+
         const uploadPath = path.join(uploadDir, filename);
         fs.writeFileSync(uploadPath, base64Data, { encoding: 'base64' });
         saved_cover_path = `images/${filename}`;
@@ -293,6 +293,99 @@ app.post('/api/stories/:id/timeline', async (req, res) => {
   } catch (error) {
     console.error('Create timelines error:', error.message);
     res.status(500).json({ message: 'Failed to create timelines' });
+  }
+});
+
+// PUT /api/stories/:id - Update existing Story (Approved Guide only)
+app.put('/api/stories/:id', async (req, res) => {
+  const { id } = req.params;
+  const { guide_id, title, era, region, synopsis, estimated_duration, cover_image, price } = req.body;
+
+  if (!guide_id || !title || !era || !region || !synopsis || !estimated_duration) {
+    return res.status(400).json({ message: 'Missing required fields' });
+  }
+
+  try {
+    // Validate guide owns the story
+    const [stories] = await db.execute('SELECT guide_id FROM stories WHERE id = ?', [id]);
+    if (stories.length === 0) {
+      return res.status(404).json({ message: 'Story not found' });
+    }
+    if (stories[0].guide_id !== guide_id) {
+      return res.status(403).json({ message: 'Access denied. You can only edit your own stories.' });
+    }
+
+    let saved_cover_path = null;
+    let coverQueryPart = '';
+    let queryParams = [title, era, region, synopsis, estimated_duration, price || 0.00];
+
+    // If cover_image is a base64 string, write it to public images folder
+    if (cover_image && cover_image.startsWith('data:image/')) {
+      try {
+        const fs = require('fs');
+        const base64Data = cover_image.split(';base64,').pop();
+        const match = cover_image.match(/^data:image\\/(\\w+);base64,/);
+        const ext = match ? match[1] : 'jpg';
+        const filename = `upload_${Date.now()}_${Math.floor(Math.random() * 1000)}.${ext}`;
+        const uploadDir = path.join(__dirname, '..', 'memoara-frontend', 'images');
+
+        if (!fs.existsSync(uploadDir)) {
+          fs.mkdirSync(uploadDir, { recursive: true });
+        }
+
+        const uploadPath = path.join(uploadDir, filename);
+        fs.writeFileSync(uploadPath, base64Data, { encoding: 'base64' });
+        saved_cover_path = `images/${filename}`;
+        coverQueryPart = ', cover_image = ?';
+        queryParams.push(saved_cover_path);
+      } catch (err) {
+        console.error('Error saving uploaded cover image:', err.message);
+      }
+    } else if (cover_image === null || cover_image === '') {
+       // if we pass explicitly null or empty, it means we remove it
+       // but maybe it's better to keep old cover if not passed.
+       // The UI will pass cover_image only if changed.
+    }
+
+    queryParams.push(id);
+
+    await db.execute(
+      `UPDATE stories SET title = ?, era = ?, region = ?, synopsis = ?, estimated_duration = ?, price = ?${coverQueryPart} WHERE id = ?`,
+      queryParams
+    );
+
+    res.json({ message: 'Story updated successfully!' });
+
+  } catch (error) {
+    console.error('Update story error:', error.message);
+    res.status(500).json({ message: 'Failed to update story' });
+  }
+});
+
+// DELETE /api/stories/:id - Delete a Story (Approved Guide only)
+app.delete('/api/stories/:id', async (req, res) => {
+  const { id } = req.params;
+  const { guide_id } = req.body;
+  
+  if (!guide_id) {
+     return res.status(400).json({ message: 'Guide ID is required' });
+  }
+
+  try {
+    const [stories] = await db.execute('SELECT guide_id FROM stories WHERE id = ?', [id]);
+    if (stories.length === 0) {
+      return res.status(404).json({ message: 'Story not found' });
+    }
+    if (stories[0].guide_id !== guide_id) {
+      return res.status(403).json({ message: 'Access denied. You can only delete your own stories.' });
+    }
+
+    await db.execute('DELETE FROM stories WHERE id = ?', [id]);
+    res.json({ message: 'Story deleted successfully!' });
+
+  } catch (error) {
+    console.error('Delete story error:', error.message);
+    res.status(500).json({ message: 'Failed to delete story' });
   }
 });
 
@@ -429,11 +522,11 @@ app.patch('/api/bookings/:id/payment', async (req, res) => {
       const ext = match ? match[1] : 'jpg';
       const filename = `payment_${id}_${Date.now()}_${Math.floor(Math.random() * 1000)}.${ext}`;
       const uploadDir = path.join(__dirname, '..', 'memoara-frontend', 'images');
-      
+
       if (!fs.existsSync(uploadDir)) {
         fs.mkdirSync(uploadDir, { recursive: true });
       }
-      
+
       const uploadPath = path.join(uploadDir, filename);
       fs.writeFileSync(uploadPath, base64Data, { encoding: 'base64' });
       saved_proof_path = `images/${filename}`;
@@ -540,6 +633,66 @@ app.get('/api/wiki/:query', async (req, res) => {
     });
   }
 });
+
+// --- Favorites APIs (/api/favorites) ---
+
+// GET /api/favorites/tourist/:tourist_id - Get favorite stories
+app.get('/api/favorites/tourist/:tourist_id', async (req, res) => {
+  const { tourist_id } = req.params;
+  try {
+    const [rows] = await db.execute(
+      `SELECT f.id as favorite_id, s.* 
+       FROM favorites f
+       JOIN stories s ON f.story_id = s.id
+       WHERE f.tourist_id = ?
+       ORDER BY f.created_at DESC`,
+      [tourist_id]
+    );
+    res.json(rows);
+  } catch (error) {
+    console.error('Fetch favorites error:', error.message);
+    res.status(500).json({ message: 'Failed to fetch favorites' });
+  }
+});
+
+// POST /api/favorites - Add to favorites
+app.post('/api/favorites', async (req, res) => {
+  const { tourist_id, story_id } = req.body;
+  if (!tourist_id || !story_id) return res.status(400).json({ message: 'Missing fields' });
+  try {
+    await db.execute('INSERT IGNORE INTO favorites (tourist_id, story_id) VALUES (?, ?)', [tourist_id, story_id]);
+    res.json({ message: 'Story added to favorites' });
+  } catch (error) {
+    console.error('Add favorite error:', error.message);
+    res.status(500).json({ message: 'Failed to add to favorites' });
+  }
+});
+
+// DELETE /api/favorites - Remove from favorites
+app.delete('/api/favorites', async (req, res) => {
+  const { tourist_id, story_id } = req.body;
+  if (!tourist_id || !story_id) return res.status(400).json({ message: 'Missing fields' });
+  try {
+    await db.execute('DELETE FROM favorites WHERE tourist_id = ? AND story_id = ?', [tourist_id, story_id]);
+    res.json({ message: 'Story removed from favorites' });
+  } catch (error) {
+    console.error('Remove favorite error:', error.message);
+    res.status(500).json({ message: 'Failed to remove from favorites' });
+  }
+});
+
+// Initialize favorites table just in case it doesn't exist without restarting docker DB container
+db.execute(`
+CREATE TABLE IF NOT EXISTS favorites (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  tourist_id INT NOT NULL,
+  story_id INT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(tourist_id, story_id),
+  FOREIGN KEY (tourist_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+)
+`).catch(err => console.error("Error creating favorites table:", err));
 
 // Start Server
 app.listen(PORT, () => {
