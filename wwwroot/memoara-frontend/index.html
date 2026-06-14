@@ -163,7 +163,7 @@
 
     <!-- Navbar -->
     <nav class="editorial-border-b fixed top-0 w-full z-50 bg-memoara-bg/90 backdrop-blur-sm">
-        <div class="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
+        <div class="w-full mx-auto px-6 md:px-12 h-20 flex items-center justify-between">
             <div class="flex items-center gap-8">
                 <a href="#" onclick="showSection('home')"
                     class="text-2xl font-serif font-bold tracking-tight flex items-center gap-2">
@@ -245,7 +245,7 @@
             </div>
 
             <!-- Stories Grid Container (Below the fold) -->
-            <div id="stories-grid-container" class="max-w-6xl mx-auto px-6 py-20">
+            <div id="stories-grid-container" class="w-full mx-auto px-6 md:px-12 py-20">
                 <!-- Separator Line -->
                 <div class="border-t-2 border-memoara-text pt-12 flex justify-center items-center gap-4 mb-12">
                     <span class="text-[10px] font-bold uppercase tracking-[0.5em]">Arsip Cerita Sejarah</span>
@@ -254,7 +254,7 @@
                 </div>
 
                 <div id="stories-grid"
-                    class="grid grid-cols-1 md:grid-cols-3 gap-0 editorial-border border-b-0 max-w-5xl mx-auto">
+                    class="grid grid-cols-1 md:grid-cols-3 gap-0 editorial-border border-b-0 w-full mx-auto">
                     <div class="col-span-3 py-12 text-center opacity-50 italic">Memuat arsip sejarah dari database...
                     </div>
                 </div>
@@ -270,7 +270,7 @@
 
         <!-- SECTION: ROLE PANEL -->
         <section id="role-panel" class="section-fade hidden-section">
-            <div class="max-w-5xl mx-auto px-6 py-12">
+            <div class="w-full mx-auto px-6 md:px-12 py-12">
                 <div class="editorial-border-b pb-6 mb-12 flex justify-between items-end">
                     <div>
                         <h2 class="font-serif text-5xl italic-serif" id="panel-title">Panel Dashboard</h2>
@@ -493,6 +493,10 @@
 
         // --- FETCH UTILITY ---
         async function fetchAPI(endpoint, options = {}) {
+            if (state.user && state.user.session_token) {
+                options.headers = options.headers || {};
+                options.headers['Authorization'] = `Bearer ${state.user.session_token}`;
+            }
             try {
                 const response = await fetch(endpoint, options);
                 const data = await response.json();
@@ -590,7 +594,8 @@
             }
         }
 
-        function handleLogout() {
+        async function handleLogout() {
+            await fetchAPI('/api/auth/logout', { method: 'POST' });
             state.user = null;
             localStorage.removeItem('memoara_user');
             showToast('Anda telah keluar dari akun.');
@@ -733,7 +738,13 @@
             }
 
             content.innerHTML = `
-                <div class="max-w-4xl mx-auto px-6 py-8">
+                <div class="w-full mx-auto px-6 md:px-12 py-8 relative">
+                    <!-- Home Navigation Link -->
+                    <div class="absolute top-8 right-6 md:right-12 z-20">
+                        <button onclick="showSection('home')" class="text-[10px] font-bold uppercase tracking-widest text-memoara-accent hover:text-memoara-text transition-colors">
+                            ← Halaman Awal
+                        </button>
+                    </div>
 
                     <!-- Story Headline -->
                     <div class="text-center mb-10 max-w-2xl mx-auto">
@@ -773,7 +784,7 @@
                         <!-- Image Section -->
                         <div class="md:col-span-5">
                             <div class="editorial-border p-2 bg-white mb-3 group">
-                                <div class="aspect-[4/3] bg-memoara-card relative overflow-hidden max-h-[300px]">
+                                <div class="aspect-[4/3] bg-memoara-card relative overflow-hidden">
                                     ${(story.cover_image && (story.cover_image.startsWith('images/') || story.cover_image.startsWith('http://') || story.cover_image.startsWith('https://') || story.cover_image.startsWith('/images/'))) ? `
                                         <img src="${story.cover_image}" class="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-700" alt="${story.title}">
                                     ` : (story.slug.includes('banda') ? `
@@ -800,26 +811,59 @@
                             <p class="text-[9px] uppercase tracking-[0.3em] font-bold opacity-40">Rencana Naratif Perjalanan Anda</p>
                         </div>
                         
-                        <div class="relative pl-10 space-y-12 max-w-2xl mx-auto">
-                            <div class="timeline-line" style="left: 15px;"></div>
-                            <div class="space-y-8">
-                                ${story.timelines.map(item => `
-                                    <div class="relative group cursor-pointer animate-fade-in" onclick="openDestination(${item.id})">
-                                        <div class="timeline-dot group-hover:scale-150 transition-transform" style="left: 11px; top: 22px;"></div>
-                                        <div class="editorial-border p-6 bg-memoara-card/20 hover:bg-memoara-card transition-colors">
-                                            <div class="flex justify-between items-start mb-3">
-                                                <div>
-                                                    <span class="text-[9px] tracking-widest uppercase font-bold text-memoara-accent bg-memoara-card px-2.5 py-0.5 mr-2 rounded-sm">${item.visit_time.substring(0, 5)}</span>
-                                                    ${item.historical_year ? `<span class="text-[9px] tracking-widest uppercase font-bold opacity-40">${item.historical_year} AD</span>` : ''}
-                                                    <h4 class="font-serif text-xl mt-2 mb-1 leading-snug">${item.activity_title}</h4>
-                                                    <p class="text-[12px] tracking-widest uppercase font-bold text-memoara-accent mt-1.5">Destinasi Wisata: ${item.destination_name}</p>
+                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start w-full">
+                            <!-- Left: Timeline List -->
+                            <div class="lg:col-span-7 relative pl-10 space-y-12 w-full">
+                                <div class="timeline-line" style="left: 15px;"></div>
+                                <div class="space-y-8">
+                                    ${story.timelines.map(item => `
+                                        <div class="relative group cursor-pointer animate-fade-in" onclick="openDestinationInline(${item.id})">
+                                            <div class="timeline-dot group-hover:scale-150 transition-transform" style="left: 11px; top: 22px;"></div>
+                                            <div class="editorial-border p-6 bg-memoara-card/20 hover:bg-memoara-card transition-colors">
+                                                <div class="flex justify-between items-start mb-3">
+                                                    <div>
+                                                        <span class="text-[9px] tracking-widest uppercase font-bold text-memoara-accent bg-memoara-card px-2.5 py-0.5 mr-2 rounded-sm">${item.visit_time.substring(0, 5)}</span>
+                                                        ${item.historical_year ? `<span class="text-[9px] tracking-widest uppercase font-bold opacity-40">${item.historical_year} AD</span>` : ''}
+                                                        <h4 class="font-serif text-xl mt-2 mb-1 leading-snug">${item.activity_title}</h4>
+                                                        <p class="text-[12px] tracking-widest uppercase font-bold text-memoara-accent mt-1.5">Destinasi Wisata: ${item.destination_name}</p>
+                                                    </div>
+                                                    <span class="text-memoara-accent text-base">ⓘ</span>
                                                 </div>
-                                                <span class="text-memoara-accent text-base">ⓘ</span>
+                                                <p class="text-xxs md:text-sm opacity-85 leading-relaxed">${item.activity_description}</p>
                                             </div>
-                                            <p class="text-xxs md:text-sm opacity-85 leading-relaxed">${item.activity_description}</p>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+                            
+                            <!-- Right: Inline Details -->
+                            <div class="lg:col-span-5 w-full lg:sticky lg:top-24">
+                                <div id="inline-destination-card" class="editorial-border p-6 bg-memoara-card/30 min-h-[350px] flex flex-col justify-between transition-all duration-300">
+                                    <div id="inline-destination-empty" class="flex-1 flex flex-col items-center justify-center text-center p-8 opacity-50">
+                                        <span class="text-3xl mb-4">📖</span>
+                                        <p class="font-serif text-lg italic">Pilih Sesi Perjalanan</p>
+                                        <p class="text-xs mt-2">Klik salah satu sesi di kiri untuk membaca catatan sejarah pelengkap dan arsip Wikipedia secara langsung di sini.</p>
+                                    </div>
+                                    <div id="inline-destination-content" class="hidden space-y-6">
+                                        <div class="flex justify-between items-start border-b border-memoara-border pb-4">
+                                            <h4 id="inline-modalTitle" class="font-serif text-xl font-bold"></h4>
+                                            <span class="text-memoara-accent text-base">ℹ️</span>
+                                        </div>
+                                        
+                                        <div id="inline-modalImage" class="w-full h-48 bg-memoara-card overflow-hidden grayscale hover:grayscale-0 transition-all duration-700 hidden">
+                                            <img src="" alt="" class="w-full h-full object-cover">
+                                        </div>
+
+                                        <div class="flex gap-4 border-b border-memoara-border">
+                                            <button onclick="switchInlineTab('sejarah')" id="inline-tab-sejarah" class="pb-2 text-xs uppercase tracking-widest font-bold border-b-2 border-memoara-text">Penjelasan</button>
+                                            <button onclick="switchInlineTab('wikipedia')" id="inline-tab-wikipedia" class="pb-2 text-xs uppercase tracking-widest font-bold border-b-2 border-transparent opacity-50 hover:opacity-100">Wikipedia</button>
+                                        </div>
+
+                                        <div id="inline-modalBody" class="prose prose-stone leading-relaxed text-xs">
+                                            <!-- Dynamic tab content -->
                                         </div>
                                     </div>
-                                `).join('')}
+                                </div>
                             </div>
                         </div>
                         
@@ -924,9 +968,6 @@
                     <div class="grid grid-cols-1 lg:grid-cols-4 gap-8">
                         <!-- Left Sidebar Menu -->
                         <div class="lg:col-span-1 flex flex-col gap-2">
-                            <div class="editorial-border p-4 bg-memoara-card/25">
-                                <span class="text-[9px] uppercase tracking-widest font-bold opacity-60">Navigasi Wisatawan</span>
-                            </div>
                             <button onclick="switchTouristTab('history')" id="tourist-tab-history" 
                                 class="w-full text-left p-4 text-xs font-bold uppercase tracking-widest transition-all ${state.touristSubTab === 'history' ? 'bg-memoara-text text-memoara-bg' : 'editorial-border bg-memoara-card/10 hover:bg-memoara-card/30'}">
                                 📅 Riwayat Pemesanan
@@ -965,20 +1006,17 @@
                     <div class="grid grid-cols-1 lg:grid-cols-4 gap-8">
                         <!-- Left Sidebar Menu -->
                         <div class="lg:col-span-1 flex flex-col gap-2">
-                            <div class="editorial-border p-4 bg-memoara-card/25">
-                                <span class="text-[9px] uppercase tracking-widest font-bold opacity-60">Navigasi Pemandu</span>
-                            </div>
                             <button onclick="switchGuideTab('createStory')" id="guide-tab-createStory" 
                                 class="w-full text-left p-4 text-xs font-bold uppercase tracking-widest transition-all ${state.guideSubTab === 'createStory' ? 'bg-memoara-text text-memoara-bg' : 'editorial-border bg-memoara-card/10 hover:bg-memoara-card/30'}">
                                 ✍️ Buat Cerita
                             </button>
-                            <button onclick="switchGuideTab('manageSchedules')" id="guide-tab-manageSchedules" 
-                                class="w-full text-left p-4 text-xs font-bold uppercase tracking-widest transition-all ${state.guideSubTab === 'manageSchedules' ? 'bg-memoara-text text-memoara-bg' : 'editorial-border bg-memoara-card/10 hover:bg-memoara-card/30'}">
-                                📅 Atur Jadwal
-                            </button>
                             <button onclick="switchGuideTab('manageStories')" id="guide-tab-manageStories" 
                                 class="w-full text-left p-4 text-xs font-bold uppercase tracking-widest transition-all ${state.guideSubTab === 'manageStories' ? 'bg-memoara-text text-memoara-bg' : 'editorial-border bg-memoara-card/10 hover:bg-memoara-card/30'}">
                                 📚 Kelola Cerita
+                            </button>
+                            <button onclick="switchGuideTab('manageSchedules')" id="guide-tab-manageSchedules" 
+                                class="w-full text-left p-4 text-xs font-bold uppercase tracking-widest transition-all ${state.guideSubTab === 'manageSchedules' ? 'bg-memoara-text text-memoara-bg' : 'editorial-border bg-memoara-card/10 hover:bg-memoara-card/30'}">
+                                📅 Atur Jadwal
                             </button>
                         </div>
 
@@ -1007,9 +1045,6 @@
                     <div class="grid grid-cols-1 lg:grid-cols-4 gap-8">
                         <!-- Left Sidebar Menu -->
                         <div class="lg:col-span-1 flex flex-col gap-2">
-                            <div class="editorial-border p-4 bg-memoara-card/25">
-                                <span class="text-[9px] uppercase tracking-widest font-bold opacity-60">Navigasi Superadmin</span>
-                            </div>
                             <button onclick="switchAdminTab('guides')" id="admin-tab-guides" 
                                 class="w-full text-left p-4 text-xs font-bold uppercase tracking-widest transition-all ${state.adminSubTab === 'guides' ? 'bg-memoara-text text-memoara-bg' : 'editorial-border bg-memoara-card/10 hover:bg-memoara-card/30'}">
                                 📋 Daftar Pemandu
@@ -1144,7 +1179,7 @@
 
                 let favsList = '';
                 if (favs.length > 0) {
-                    favsList = `<div class="grid grid-cols-1 md:grid-cols-2 gap-6">` + favs.map(story => {
+                    favsList = `<div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">` + favs.map(story => {
                         let imgHTML = '';
                         const hasValidCover = story.cover_image && (story.cover_image.startsWith('images/') || story.cover_image.startsWith('http://') || story.cover_image.startsWith('https://') || story.cover_image.startsWith('/images/'));
                         if (hasValidCover) {
@@ -1172,7 +1207,7 @@
                                         <span class="text-[9px] tracking-widest uppercase font-bold text-memoara-accent">${story.era}</span>
                                         <span class="text-[9px] tracking-widest uppercase opacity-50">${story.estimated_duration}</span>
                                     </div>
-                                    <h3 class="font-serif text-2xl mb-3 group-hover:text-memoara-accent transition-colors leading-snug">${story.title}</h3>
+                                    <h3 class="font-serif text-lg mb-3 group-hover:text-memoara-accent transition-colors leading-snug">${story.title}</h3>
                                     <div class="mt-auto pt-4">
                                         <span class="text-[9px] uppercase tracking-[0.3em] font-bold inline-flex items-center gap-2">
                                             Telusuri Kisah <span class="text-sm">→</span>
@@ -2071,6 +2106,148 @@
             setTimeout(() => {
                 document.getElementById('destinationModal').classList.add('hidden');
             }, 500);
+        }
+
+        async function openDestinationInline(timelineId) {
+            const item = state.currentStory.timelines.find(t => t.id == timelineId);
+            state.currentDestination = item;
+
+            const emptyCard = document.getElementById('inline-destination-empty');
+            const contentCard = document.getElementById('inline-destination-content');
+
+            if (emptyCard) emptyCard.classList.add('hidden');
+            if (contentCard) contentCard.classList.remove('hidden');
+
+            document.getElementById('inline-modalTitle').innerText = item.destination_name;
+
+            // Set loading state for inline image
+            const modalImgContainer = document.getElementById('inline-modalImage');
+            const modalImg = modalImgContainer.querySelector('img');
+            modalImg.src = '';
+            modalImgContainer.classList.add('hidden');
+            modalImgContainer.classList.add('animate-pulse');
+
+            // Try to fetch Wikipedia details dynamically
+            const wikiData = await fetchAPI(`/api/wiki/${item.destination_name}`);
+
+            if (wikiData && wikiData.thumbnail) {
+                modalImgContainer.classList.remove('hidden');
+                modalImg.src = wikiData.thumbnail.source;
+            } else {
+                modalImgContainer.classList.add('hidden');
+                modalImg.src = '';
+                modalImgContainer.classList.remove('animate-pulse');
+            }
+
+            modalImg.onload = () => {
+                modalImgContainer.classList.remove('animate-pulse');
+            };
+
+            modalImg.onerror = () => {
+                modalImgContainer.classList.add('hidden');
+                modalImg.src = '';
+                modalImgContainer.classList.remove('animate-pulse');
+            };
+
+            switchInlineTab('sejarah');
+        }
+
+        async function switchInlineTab(tab) {
+            const body = document.getElementById('inline-modalBody');
+            const tabs = ['sejarah', 'wikipedia'];
+
+            tabs.forEach(t => {
+                const el = document.getElementById(`inline-tab-${t}`);
+                if (el) {
+                    if (t === tab) {
+                        el.classList.add('border-memoara-text', 'opacity-100');
+                        el.classList.remove('border-transparent', 'opacity-50');
+                    } else {
+                        el.classList.remove('border-memoara-text', 'opacity-100');
+                        el.classList.add('border-transparent', 'opacity-50');
+                    }
+                }
+            });
+
+            if (tab === 'sejarah') {
+                body.innerHTML = `
+                    <h4 class="text-[10px] uppercase tracking-widest font-bold opacity-40 mb-3">Kronik Sejarah Sesi</h4>
+                    <p class="text-sm leading-relaxed font-serif italic">${state.currentDestination.activity_description}</p>
+                `;
+            } else if (tab === 'wikipedia') {
+                body.innerHTML = `<div class="py-6 text-center italic opacity-50 text-xs">Mencari di arsip digital Wikipedia & lokasi...</div>`;
+
+                // Fetch Wikipedia info
+                const data = await fetchAPI(`/api/wiki/${state.currentDestination.destination_name}`);
+
+                // Fetch OSM Nominatim location geosearch
+                let mapsHTML = '';
+                try {
+                    const osmRes = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(state.currentDestination.destination_name)}&format=json&limit=1`);
+                    const osmData = await osmRes.json();
+                    if (osmData && osmData.length > 0) {
+                        const loc = osmData[0];
+                        mapsHTML = `
+                            <div class="mt-4 border-t border-memoara-border pt-3">
+                                <h5 class="text-[9px] uppercase tracking-widest font-bold opacity-50 mb-1.5">Peta & Koordinat Lokasi</h5>
+                                <p class="text-[11px] opacity-75 mb-2">Koordinat: <span class="font-mono text-memoara-accent font-bold">${parseFloat(loc.lat).toFixed(4)}°, ${parseFloat(loc.lon).toFixed(4)}°</span></p>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(state.currentDestination.destination_name)}" 
+                                       target="_blank" 
+                                       class="inline-flex items-center gap-1 px-2 py-1 bg-memoara-card hover:bg-memoara-text hover:text-memoara-bg text-[8px] uppercase tracking-wider font-bold editorial-border transition-all">
+                                        📍 Google Maps ↗
+                                    </a>
+                                    <a href="https://www.openstreetmap.org/?mlat=${loc.lat}&mlon=${loc.lon}#map=16/${loc.lat}/${loc.lon}" 
+                                       target="_blank" 
+                                       class="inline-flex items-center gap-1 px-2 py-1 bg-memoara-card hover:bg-memoara-text hover:text-memoara-bg text-[8px] uppercase tracking-wider font-bold editorial-border transition-all">
+                                        🗺️ OpenStreetMap ↗
+                                    </a>
+                                </div>
+                            </div>
+                        `;
+                    } else {
+                        mapsHTML = `
+                            <div class="mt-4 border-t border-memoara-border pt-3">
+                                <h5 class="text-[9px] uppercase tracking-widest font-bold opacity-50 mb-1.5">Peta Lokasi</h5>
+                                <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(state.currentDestination.destination_name)}" 
+                                   target="_blank" 
+                                   class="inline-flex items-center gap-1 px-2 py-1 bg-memoara-card hover:bg-memoara-text hover:text-memoara-bg text-[8px] uppercase tracking-wider font-bold editorial-border transition-all">
+                                    📍 Buka di Google Maps ↗
+                                </a>
+                            </div>
+                        `;
+                    }
+                } catch (e) {
+                    console.error('OSM error:', e);
+                    mapsHTML = `
+                        <div class="mt-4 border-t border-memoara-border pt-3">
+                            <h5 class="text-[9px] uppercase tracking-widest font-bold opacity-50 mb-1.5">Peta Lokasi</h5>
+                            <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(state.currentDestination.destination_name)}" 
+                               target="_blank" 
+                               class="inline-flex items-center gap-1 px-2 py-1 bg-memoara-card hover:bg-memoara-text hover:text-memoara-bg text-[8px] uppercase tracking-wider font-bold editorial-border transition-all">
+                                📍 Buka di Google Maps ↗
+                            </a>
+                        </div>
+                    `;
+                }
+
+                if (data && data.extract) {
+                    body.innerHTML = `
+                        <div class="space-y-4">
+                            <p class="text-xs leading-relaxed">${data.extract}</p>
+                            <a href="https://id.wikipedia.org/wiki/${state.currentDestination.destination_name}" target="_blank" class="inline-block text-[9px] uppercase tracking-widest font-bold text-memoara-accent hover:underline">Baca Selengkapnya di Wikipedia ↗</a>
+                            ${mapsHTML}
+                        </div>
+                    `;
+                } else {
+                    body.innerHTML = `
+                        <div class="space-y-4">
+                            <div class="py-4 text-center opacity-50 italic text-xs">Tidak ada artikel penjelasan Wikipedia ditemukan untuk destinasi ini.</div>
+                            ${mapsHTML}
+                        </div>
+                    `;
+                }
+            }
         }
 
         async function switchModalTab(tab) {

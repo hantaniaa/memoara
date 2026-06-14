@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
   password VARCHAR(255) NOT NULL,
   role ENUM('superadmin', 'guide', 'tourist') NOT NULL,
   status ENUM('pending', 'approved', 'rejected') DEFAULT 'approved',
+  session_token VARCHAR(255) NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
@@ -94,12 +95,12 @@ CREATE TABLE IF NOT EXISTS favorites (
 
 -- Seed Default Superadmin (User ID: 1)
 INSERT INTO users (id, name, email, password, role, status)
-SELECT 1, 'Superadmin Memoara', 'admin@memoara.com', 'admin123', 'superadmin', 'approved'
+SELECT 1, 'Superadmin Memoara', 'admin@memoara.com', '$2a$10$4R3S1ayuQBnIujuMmpSOl.WbjZqMNa2f5zKY.Q21yVCjqGrsSYZbe', 'superadmin', 'approved'
 WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = 1);
 
 -- Seed Default Approved Pemandu (User ID: 2)
 INSERT INTO users (id, name, email, password, role, status)
-SELECT 2, 'Pemandu Nusantara', 'guide@memoara.com', 'guide123', 'guide', 'approved'
+SELECT 2, 'Pemandu Nusantara', 'guide@memoara.com', '$2a$10$MtpxJpVCf8w5xCEZ7nVfj.ugqgOBhmVYo1rM4g6s/vSuZnvHJcVV.', 'guide', 'approved'
 WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = 2);
 
 -- Seed Default Historical Stories (linked to Guide User ID: 2)

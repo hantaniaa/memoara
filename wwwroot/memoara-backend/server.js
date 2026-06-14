@@ -2,6 +2,8 @@ const express = require('express');
 const path = require('path');
 const fetch = require('node-fetch');
 const db = require('./db/connection');
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 require('dotenv').config();
 
 const app = express();
@@ -37,9 +39,11 @@ app.post('/api/auth/register', async (req, res) => {
     // Guides need approval, Tourists are auto-approved
     const status = role === 'guide' ? 'pending' : 'approved';
 
+    const hashedPassword = await bcrypt.hash(password, 10);
+
     await db.execute(
       'INSERT INTO users (name, email, password, role, status) VALUES (?, ?, ?, ?, ?)',
-      [name, email, password, role, status]
+      [name, email, hashedPassword, role, status]
     );
 
     res.status(201).json({
@@ -55,9 +59,41 @@ app.post('/api/auth/register', async (req, res) => {
   }
 });
 
+// Simple In-Memory Rate Limiter to protect login endpoint against Brute Force
+const failedLoginAttempts = new Map();
+const loginRateLimiter = (req, res, next) => {
+  const ip = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  const now = Date.now();
+  const WINDOW_LIMIT = 2 * 60 * 1000; // 2 menit window
+  const MAX_FAILED_ATTEMPTS = 5; // Maksimal 5 kali kegagalan sebelum diblokir
+
+  if (failedLoginAttempts.has(ip)) {
+    const attempts = failedLoginAttempts.get(ip).filter(timestamp => now - timestamp < WINDOW_LIMIT);
+    failedLoginAttempts.set(ip, attempts);
+
+    if (attempts.length >= MAX_FAILED_ATTEMPTS) {
+      const timeRemaining = Math.ceil((WINDOW_LIMIT - (now - attempts[0])) / 1000);
+      return res.status(429).json({
+        message: `Terlalu banyak percobaan login yang gagal. Silakan coba lagi dalam ${timeRemaining} detik.`
+      });
+    }
+  }
+
+  next();
+};
+
 // POST /api/auth/login - Universal Login Endpoint
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
   const { email, password } = req.body;
+
+  const recordFailedAttempt = () => {
+    const ip = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    const now = Date.now();
+    if (!failedLoginAttempts.has(ip)) {
+      failedLoginAttempts.set(ip, []);
+    }
+    failedLoginAttempts.get(ip).push(now);
+  };
 
   if (!email || !password) {
     return res.status(400).json({ message: 'Email and password are required' });
@@ -66,22 +102,33 @@ app.post('/api/auth/login', async (req, res) => {
   try {
     const [users] = await db.execute('SELECT * FROM users WHERE email = ?', [email]);
     if (users.length === 0) {
+      recordFailedAttempt();
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
     const user = users[0];
-    if (user.password !== password) {
+    const isMatch = await bcrypt.compare(password, user.password);
+    if (!isMatch) {
+      recordFailedAttempt();
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
     // Guides must be approved before logging in
     if (user.role === 'guide' && user.status !== 'approved') {
+      recordFailedAttempt();
       return res.status(403).json({
         message: user.status === 'pending'
           ? 'Your guide account is pending Superadmin approval.'
           : 'Your guide account registration has been rejected by the Superadmin.'
       });
     }
+
+    // Clear failed attempts for this IP on success
+    const ip = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    failedLoginAttempts.delete(ip);
+
+    const sessionToken = crypto.randomBytes(32).toString('hex');
+    await db.execute('UPDATE users SET session_token = ? WHERE id = ?', [sessionToken, user.id]);
 
     res.json({
       message: 'Login successful!',
@@ -90,7 +137,8 @@ app.post('/api/auth/login', async (req, res) => {
         name: user.name,
         email: user.email,
         role: user.role,
-        status: user.status
+        status: user.status,
+        session_token: sessionToken
       }
     });
 
@@ -99,6 +147,62 @@ app.post('/api/auth/login', async (req, res) => {
     res.status(500).json({ message: 'Login failed' });
   }
 });
+
+// POST /api/auth/logout - Logout Endpoint
+app.post('/api/auth/logout', async (req, res) => {
+  const authHeader = req.headers['authorization'];
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.substring(7);
+    try {
+      await db.execute('UPDATE users SET session_token = NULL WHERE session_token = ?', [token]);
+    } catch (err) {
+      console.error('Logout db update error:', err.message);
+    }
+  }
+  res.json({ message: 'Logout successful!' });
+});
+
+// Middleware to verify session token and check roles (RBAC)
+const requireAuth = (allowedRoles = []) => {
+  return async (req, res, next) => {
+    const authHeader = req.headers['authorization'];
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ message: 'Authentication required. Missing token.' });
+    }
+
+    const token = authHeader.substring(7);
+
+    try {
+      const [users] = await db.execute(
+        'SELECT id, name, email, role, status FROM users WHERE session_token = ?',
+        [token]
+      );
+
+      if (users.length === 0) {
+        return res.status(401).json({ message: 'Invalid session or token expired.' });
+      }
+
+      const user = users[0];
+
+      // Block inactive or rejected users
+      if (user.role === 'guide' && user.status !== 'approved') {
+        return res.status(403).json({ message: `Access denied. Guide account status is ${user.status}.` });
+      }
+
+      // Check role authorization
+      if (allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
+        return res.status(403).json({ message: 'Access forbidden. Insufficient permissions.' });
+      }
+
+      // Attach user object to request
+      req.user = user;
+      next();
+    } catch (error) {
+      console.error('Auth middleware error:', error.message);
+      return res.status(500).json({ message: 'Internal authentication validation failure.' });
+    }
+  };
+};
 
 // --- Dynamic Stories APIs (/api/stories) ---
 
@@ -198,7 +302,7 @@ app.get('/api/stories/search/:keyword', async (req, res) => {
 
 
 // POST /api/stories - Create new Story (Approved Guide only)
-app.post('/api/stories', async (req, res) => {
+app.post('/api/stories', requireAuth(['guide']), async (req, res) => {
   const { guide_id, title, slug, era, region, synopsis, estimated_duration, cover_image, price } = req.body;
 
   if (!guide_id || !title || !slug || !era || !region || !synopsis || !estimated_duration) {
@@ -206,10 +310,8 @@ app.post('/api/stories', async (req, res) => {
   }
 
   try {
-    // Validate guide is approved
-    const [users] = await db.execute('SELECT role, status FROM users WHERE id = ?', [guide_id]);
-    if (users.length === 0 || users[0].role !== 'guide' || users[0].status !== 'approved') {
-      return res.status(403).json({ message: 'Access denied. Only approved Pemandu (Guides) can create stories.' });
+    if (parseInt(guide_id) !== req.user.id) {
+      return res.status(403).json({ message: 'Access denied. Guide ID mismatch.' });
     }
 
     // Check unique slug
@@ -261,7 +363,7 @@ app.post('/api/stories', async (req, res) => {
 });
 
 // POST /api/stories/:id/timeline - Define 3 Timeline sessions for a story
-app.post('/api/stories/:id/timeline', async (req, res) => {
+app.post('/api/stories/:id/timeline', requireAuth(['guide']), async (req, res) => {
   const { id } = req.params;
   const { timelines } = req.body;
 
@@ -270,9 +372,12 @@ app.post('/api/stories/:id/timeline', async (req, res) => {
   }
 
   try {
-    const [stories] = await db.execute('SELECT id FROM stories WHERE id = ?', [id]);
+    const [stories] = await db.execute('SELECT id, guide_id FROM stories WHERE id = ?', [id]);
     if (stories.length === 0) {
       return res.status(404).json({ message: 'Story not found' });
+    }
+    if (stories[0].guide_id !== req.user.id) {
+      return res.status(403).json({ message: 'Access denied. You do not own this story.' });
     }
 
     // Clear old timelines if any
@@ -297,7 +402,7 @@ app.post('/api/stories/:id/timeline', async (req, res) => {
 });
 
 // PUT /api/stories/:id - Update existing Story (Approved Guide only)
-app.put('/api/stories/:id', async (req, res) => {
+app.put('/api/stories/:id', requireAuth(['guide']), async (req, res) => {
   const { id } = req.params;
   const { guide_id, title, era, region, synopsis, estimated_duration, cover_image, price } = req.body;
 
@@ -311,7 +416,7 @@ app.put('/api/stories/:id', async (req, res) => {
     if (stories.length === 0) {
       return res.status(404).json({ message: 'Story not found' });
     }
-    if (stories[0].guide_id !== guide_id) {
+    if (stories[0].guide_id !== req.user.id || parseInt(guide_id) !== req.user.id) {
       return res.status(403).json({ message: 'Access denied. You can only edit your own stories.' });
     }
 
@@ -363,7 +468,7 @@ app.put('/api/stories/:id', async (req, res) => {
 });
 
 // DELETE /api/stories/:id - Delete a Story (Approved Guide only)
-app.delete('/api/stories/:id', async (req, res) => {
+app.delete('/api/stories/:id', requireAuth(['guide']), async (req, res) => {
   const { id } = req.params;
   const { guide_id } = req.body;
 
@@ -376,7 +481,7 @@ app.delete('/api/stories/:id', async (req, res) => {
     if (stories.length === 0) {
       return res.status(404).json({ message: 'Story not found' });
     }
-    if (stories[0].guide_id !== guide_id) {
+    if (stories[0].guide_id !== req.user.id || parseInt(guide_id) !== req.user.id) {
       return res.status(403).json({ message: 'Access denied. You can only delete your own stories.' });
     }
 
@@ -407,7 +512,7 @@ app.get('/api/schedules/:story_id', async (req, res) => {
 });
 
 // POST /api/schedules - Create new schedule (Guide only, must be story owner)
-app.post('/api/schedules', async (req, res) => {
+app.post('/api/schedules', requireAuth(['guide']), async (req, res) => {
   const { story_id, available_date, available_time, guide_id } = req.body;
   if (!story_id || !available_date || !guide_id) {
     return res.status(400).json({ message: 'Story ID, Guide ID, and available date are required' });
@@ -418,7 +523,7 @@ app.post('/api/schedules', async (req, res) => {
     if (stories.length === 0) {
       return res.status(404).json({ message: 'Story not found' });
     }
-    if (stories[0].guide_id !== guide_id) {
+    if (stories[0].guide_id !== req.user.id || parseInt(guide_id) !== req.user.id) {
       return res.status(403).json({ message: 'Access denied. You can only set availability schedules for your own stories.' });
     }
 
@@ -436,12 +541,15 @@ app.post('/api/schedules', async (req, res) => {
 // --- Bookings APIs (/api/bookings) ---
 
 // POST /api/bookings - Create a booking (Tourist only)
-app.post('/api/bookings', async (req, res) => {
+app.post('/api/bookings', requireAuth(['tourist']), async (req, res) => {
   const { tourist_id, story_id, schedule_id, total_price } = req.body;
   if (!tourist_id || !story_id || !schedule_id || !total_price) {
     return res.status(400).json({ message: 'Missing required fields' });
   }
   try {
+    if (parseInt(tourist_id) !== req.user.id) {
+      return res.status(403).json({ message: 'Access denied. Tourist ID mismatch.' });
+    }
     // Ensure schedule is available
     const [schedules] = await db.execute('SELECT status FROM schedules WHERE id = ?', [schedule_id]);
     if (schedules.length === 0 || schedules[0].status !== 'available') {
@@ -469,9 +577,12 @@ app.post('/api/bookings', async (req, res) => {
 });
 
 // GET /api/bookings/tourist/:tourist_id - Get bookings for a tourist
-app.get('/api/bookings/tourist/:tourist_id', async (req, res) => {
+app.get('/api/bookings/tourist/:tourist_id', requireAuth(['tourist', 'superadmin']), async (req, res) => {
   const { tourist_id } = req.params;
   try {
+    if (req.user.role !== 'superadmin' && req.user.id !== parseInt(tourist_id)) {
+      return res.status(403).json({ message: 'Access denied. You can only access your own bookings.' });
+    }
     const [rows] = await db.execute(
       `SELECT b.*, s.title as story_title, s.cover_image, sch.available_date, sch.available_time
        FROM bookings b
@@ -489,7 +600,7 @@ app.get('/api/bookings/tourist/:tourist_id', async (req, res) => {
 });
 
 // PATCH /api/bookings/:id/status - Update booking status
-app.patch('/api/bookings/:id/status', async (req, res) => {
+app.patch('/api/bookings/:id/status', requireAuth(['superadmin']), async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
   if (!status) {
@@ -505,7 +616,7 @@ app.patch('/api/bookings/:id/status', async (req, res) => {
 });
 
 // PATCH /api/bookings/:id/payment - Upload payment proof
-app.patch('/api/bookings/:id/payment', async (req, res) => {
+app.patch('/api/bookings/:id/payment', requireAuth(['tourist']), async (req, res) => {
   const { id } = req.params;
   const { payment_proof_base64 } = req.body;
 
@@ -514,6 +625,14 @@ app.patch('/api/bookings/:id/payment', async (req, res) => {
   }
 
   try {
+    // Prevent IDOR: ensure tourist owns this booking
+    const [bookings] = await db.execute('SELECT tourist_id FROM bookings WHERE id = ?', [id]);
+    if (bookings.length === 0) {
+      return res.status(404).json({ message: 'Booking not found' });
+    }
+    if (bookings[0].tourist_id !== req.user.id) {
+      return res.status(403).json({ message: 'Access denied. You do not own this booking.' });
+    }
     let saved_proof_path = null;
     if (payment_proof_base64.startsWith('data:image/')) {
       const fs = require('fs');
@@ -545,7 +664,7 @@ app.patch('/api/bookings/:id/payment', async (req, res) => {
 // --- Superadmin APIs (/api/admin) ---
 
 // GET /api/admin/guides - List all guides
-app.get('/api/admin/guides', async (req, res) => {
+app.get('/api/admin/guides', requireAuth(['superadmin']), async (req, res) => {
   try {
     const [rows] = await db.execute('SELECT id, name, email, status, created_at FROM users WHERE role = "guide" ORDER BY created_at DESC');
     res.json(rows);
@@ -556,7 +675,7 @@ app.get('/api/admin/guides', async (req, res) => {
 });
 
 // GET /api/admin/tourists - List all tourists with booking count
-app.get('/api/admin/tourists', async (req, res) => {
+app.get('/api/admin/tourists', requireAuth(['superadmin']), async (req, res) => {
   try {
     const [rows] = await db.execute(
       `SELECT u.id, u.name, u.email, u.created_at, COUNT(b.id) AS booking_count
@@ -574,7 +693,7 @@ app.get('/api/admin/tourists', async (req, res) => {
 });
 
 // PATCH /api/admin/guides/:id/status - Approve or reject guide
-app.patch('/api/admin/guides/:id/status', async (req, res) => {
+app.patch('/api/admin/guides/:id/status', requireAuth(['superadmin']), async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
   if (!status || !['approved', 'rejected', 'pending'].includes(status)) {
@@ -590,7 +709,7 @@ app.patch('/api/admin/guides/:id/status', async (req, res) => {
 });
 
 // GET /api/admin/bookings - List all bookings
-app.get('/api/admin/bookings', async (req, res) => {
+app.get('/api/admin/bookings', requireAuth(['superadmin']), async (req, res) => {
   try {
     const [rows] = await db.execute(
       `SELECT b.*, 
@@ -637,9 +756,12 @@ app.get('/api/wiki/:query', async (req, res) => {
 // --- Favorites APIs (/api/favorites) ---
 
 // GET /api/favorites/tourist/:tourist_id - Get favorite stories
-app.get('/api/favorites/tourist/:tourist_id', async (req, res) => {
+app.get('/api/favorites/tourist/:tourist_id', requireAuth(['tourist']), async (req, res) => {
   const { tourist_id } = req.params;
   try {
+    if (req.user.id !== parseInt(tourist_id)) {
+      return res.status(403).json({ message: 'Access denied. Tourist ID mismatch.' });
+    }
     const [rows] = await db.execute(
       `SELECT f.id as favorite_id, s.* 
        FROM favorites f
@@ -656,10 +778,13 @@ app.get('/api/favorites/tourist/:tourist_id', async (req, res) => {
 });
 
 // POST /api/favorites - Add to favorites
-app.post('/api/favorites', async (req, res) => {
+app.post('/api/favorites', requireAuth(['tourist']), async (req, res) => {
   const { tourist_id, story_id } = req.body;
   if (!tourist_id || !story_id) return res.status(400).json({ message: 'Missing fields' });
   try {
+    if (req.user.id !== parseInt(tourist_id)) {
+      return res.status(403).json({ message: 'Access denied. Tourist ID mismatch.' });
+    }
     await db.execute('INSERT IGNORE INTO favorites (tourist_id, story_id) VALUES (?, ?)', [tourist_id, story_id]);
     res.json({ message: 'Story added to favorites' });
   } catch (error) {
@@ -669,10 +794,13 @@ app.post('/api/favorites', async (req, res) => {
 });
 
 // DELETE /api/favorites - Remove from favorites
-app.delete('/api/favorites', async (req, res) => {
+app.delete('/api/favorites', requireAuth(['tourist']), async (req, res) => {
   const { tourist_id, story_id } = req.body;
   if (!tourist_id || !story_id) return res.status(400).json({ message: 'Missing fields' });
   try {
+    if (req.user.id !== parseInt(tourist_id)) {
+      return res.status(403).json({ message: 'Access denied. Tourist ID mismatch.' });
+    }
     await db.execute('DELETE FROM favorites WHERE tourist_id = ? AND story_id = ?', [tourist_id, story_id]);
     res.json({ message: 'Story removed from favorites' });
   } catch (error) {
@@ -693,6 +821,24 @@ CREATE TABLE IF NOT EXISTS favorites (
   FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 )
 `).catch(err => console.error("Error creating favorites table:", err));
+
+// Ensure session_token column exists in users table
+(async () => {
+  try {
+    const [columns] = await db.execute(`
+      SELECT COLUMN_NAME 
+      FROM INFORMATION_SCHEMA.COLUMNS 
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users' AND COLUMN_NAME = 'session_token'
+    `, [process.env.DB_NAME || 'memoara']);
+
+    if (columns.length === 0) {
+      await db.execute('ALTER TABLE users ADD COLUMN session_token VARCHAR(255) NULL');
+      console.log('Successfully added session_token column to users table.');
+    }
+  } catch (err) {
+    console.error('Error verifying/adding session_token column:', err.message);
+  }
+})();
 
 // Start Server
 app.listen(PORT, () => {
